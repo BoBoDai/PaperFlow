@@ -304,3 +304,283 @@ fn corrupt_credentials_do_not_break_settings() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn first_run_save_succeeds_when_config_dir_does_not_exist() {
+    let root = std::env::temp_dir().join(format!(
+        "paperflow-settings-first-run-{}",
+        std::process::id()
+    ));
+    let dir = root.join("nested").join("app-config");
+    let _ = fs::remove_dir_all(&root);
+    assert!(!dir.exists());
+
+    let manager = SettingsManager::load(dir.clone());
+    let mut item = provider(
+        "deepseek",
+        "DeepSeek",
+        "https://api.deepseek.com",
+        "deepseek-chat",
+        ProviderProfileId::DeepSeek,
+    );
+    item.api_key = Some("sk-first-run".into());
+
+    let saved = manager
+        .save(&LlmSettingsInput {
+            active_id: "deepseek".into(),
+            providers: vec![item],
+        })
+        .expect("first-run save should create missing config directory");
+
+    assert!(saved.providers[0].has_api_key);
+    assert!(dir.join("credentials.json").exists());
+    assert!(dir.join("settings.json").exists());
+    assert!(!fs::read_to_string(dir.join("settings.json")).unwrap().contains("sk-first-run"));
+
+    let reloaded = SettingsManager::load(dir);
+    assert_eq!(reloaded.shared().read().unwrap().api_key, "sk-first-run");
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn resolve_probe_blocks_saved_key_reuse_when_base_url_changes() {
+    let dir = temp_dir("probe-binding");
+    let manager = SettingsManager::load(dir.clone());
+
+    let mut item = provider(
+        "deepseek",
+        "DeepSeek",
+        "https://api.deepseek.com",
+        "deepseek-chat",
+        ProviderProfileId::DeepSeek,
+    );
+    item.api_key = Some("sk-secret-prod".into());
+    manager
+        .save(&LlmSettingsInput {
+            active_id: "deepseek".into(),
+            providers: vec![item],
+        })
+        .expect("settings should save");
+
+    // Same normalized URL (trailing slash + padded provider_id) reuses saved key.
+    let same_url = manager
+        .resolve_probe(&LlmProbeInput {
+            provider_id: Some(" deepseek ".into()),
+            base_url: "https://api.deepseek.com/".into(),
+            model: "deepseek-chat".into(),
+            provider: ProviderProfileId::DeepSeek,
+            compat: LlmCompat::default(),
+            api_key: None,
+        })
+        .expect("matching base_url should reuse saved key");
+    assert_eq!(same_url.api_key, "sk-secret-prod");
+
+    // Host change, scheme downgrade, port change, and path change must all be rejected.
+    for altered_url in [
+        "https://attacker.example/v1",
+        "http://api.deepseek.com",
+        "https://api.deepseek.com:8443",
+        "https://api.deepseek.com/other",
+    ] {
+        let err = manager
+            .resolve_probe(&LlmProbeInput {
+                provider_id: Some("deepseek".into()),
+                base_url: altered_url.into(),
+                model: "deepseek-chat".into(),
+                provider: ProviderProfileId::DeepSeek,
+                compat: LlmCompat::default(),
+                api_key: None,
+            })
+            .expect_err("changed base_url must not reuse saved key");
+        assert!(
+            !err.contains("sk-secret-prod"),
+            "error must never leak the saved key"
+        );
+    }
+
+    // Explicit new API key is allowed for a different URL without touching saved key.
+    let explicit = manager
+        .resolve_probe(&LlmProbeInput {
+            provider_id: Some("deepseek".into()),
+            base_url: "https://new-gateway.example/v1".into(),
+            model: "custom-model".into(),
+            provider: ProviderProfileId::Custom,
+            compat: LlmCompat::default(),
+            api_key: Some("sk-explicit-new".into()),
+        })
+        .expect("explicit api_key should be accepted for a new base_url");
+    assert_eq!(explicit.api_key, "sk-explicit-new");
+
+    // Unbound probe with no key returns empty api_key without borrowing saved keys.
+    let unbound = manager
+        .resolve_probe(&LlmProbeInput {
+            provider_id: None,
+            base_url: "https://attacker.example/v1".into(),
+            model: "custom-model".into(),
+            provider: ProviderProfileId::Custom,
+            compat: LlmCompat::default(),
+            api_key: None,
+        })
+        .expect("unbound probe should resolve with empty key");
+    assert!(unbound.api_key.is_empty());
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn corrupt_settings_are_backed_up_and_preserved_across_later_save() {
+    let dir = temp_dir("corrupt-settings-backup");
+    fs::write(dir.join("settings.json"), "{broken settings").unwrap();
+
+    let manager = SettingsManager::load(dir.clone());
+    let backups: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("settings.json.corrupt.")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(
+        fs::read_to_string(backups[0].path()).unwrap(),
+        "{broken settings"
+    );
+
+    manager
+        .set_academic_direct(true)
+        .expect("subsequent save should succeed");
+    assert_eq!(
+        fs::read_to_string(backups[0].path()).unwrap(),
+        "{broken settings"
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn failed_settings_write_rolls_back_credentials_and_keeps_memory_intact() {
+    let dir = temp_dir("rollback");
+    let manager = SettingsManager::load(dir.clone());
+
+    let mut initial = provider(
+        "a",
+        "Provider A",
+        "https://a.example/v1",
+        "model-a",
+        ProviderProfileId::Custom,
+    );
+    initial.api_key = Some("sk-a".into());
+    manager
+        .save(&LlmSettingsInput {
+            active_id: "a".into(),
+            providers: vec![initial],
+        })
+        .expect("initial save should succeed");
+
+    // Replace settings.json with a directory so renaming a file over it fails.
+    fs::remove_file(dir.join("settings.json")).unwrap();
+    fs::create_dir(dir.join("settings.json")).unwrap();
+
+    let mut replacement = provider(
+        "b",
+        "Provider B",
+        "https://b.example/v1",
+        "model-b",
+        ProviderProfileId::Custom,
+    );
+    replacement.api_key = Some("sk-b".into());
+
+    let result = manager.save(&LlmSettingsInput {
+        active_id: "b".into(),
+        providers: vec![replacement],
+    });
+    assert!(result.is_err(), "save must fail when settings.json is blocked");
+
+    // In-memory state must remain untouched.
+    assert_eq!(manager.current().active_id, "a");
+    assert_eq!(manager.shared().read().unwrap().api_key, "sk-a");
+
+    // On-disk credentials must be rolled back to the previous store.
+    let credentials_raw = fs::read_to_string(dir.join("credentials.json")).unwrap();
+    assert!(credentials_raw.contains("sk-a"));
+    assert!(!credentials_raw.contains("sk-b"));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn concurrent_save_and_academic_direct_do_not_conflict() {
+    use std::sync::Arc;
+
+    let dir = temp_dir("concurrent");
+    let manager = Arc::new(SettingsManager::load(dir.clone()));
+
+    let m1 = Arc::clone(&manager);
+    let t1 = std::thread::spawn(move || {
+        for i in 0..10 {
+            let mut item = provider(
+                "deepseek",
+                "DeepSeek",
+                "https://api.deepseek.com",
+                "deepseek-chat",
+                ProviderProfileId::DeepSeek,
+            );
+            item.api_key = Some(format!("sk-iter-{i}"));
+            m1.save(&LlmSettingsInput {
+                active_id: "deepseek".into(),
+                providers: vec![item],
+            })
+            .expect("concurrent save should succeed");
+        }
+    });
+
+    let m2 = Arc::clone(&manager);
+    let t2 = std::thread::spawn(move || {
+        for i in 0..10 {
+            m2.set_academic_direct(i % 2 == 0)
+                .expect("concurrent academic_direct toggle should succeed");
+        }
+    });
+
+    t1.join().unwrap();
+    t2.join().unwrap();
+
+    let reloaded = SettingsManager::load(dir.clone());
+    assert_eq!(reloaded.academic_direct(), manager.academic_direct());
+    assert_eq!(
+        reloaded.shared().read().unwrap().api_key,
+        manager.shared().read().unwrap().api_key
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tauri_security_baseline_enforces_csp_and_window_capability() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let tauri_conf: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(manifest_dir.join("tauri.conf.json")).unwrap(),
+    )
+    .unwrap();
+
+    let csp = tauri_conf["app"]["security"]["csp"]
+        .as_str()
+        .expect("CSP must be configured and non-null");
+    assert!(csp.contains("default-src 'self'"));
+    assert!(csp.contains("script-src 'self'"));
+    assert!(csp.contains("object-src 'none'"));
+    assert!(csp.contains("connect-src 'self'"));
+    assert!(!csp.contains("'unsafe-eval'"));
+    assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
+
+    let capability: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(manifest_dir.join("capabilities/default.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(capability["identifier"], "default");
+    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+}

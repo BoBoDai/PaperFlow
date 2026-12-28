@@ -16,7 +16,7 @@ use paperflow_core::{Error, Paper, Result, Source};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::search::{PaperSearch, request_error};
+use crate::search::{MAX_API_RESPONSE_BYTES, PaperSearch, read_bounded_text, request_error};
 
 const OPENALEX_API: &str = "https://api.openalex.org/works";
 
@@ -116,10 +116,9 @@ impl OpenAlexHttpClient {
             .error_for_status()
             .map_err(|e| request_error("OpenAlex returned an error status", e))?;
 
-        let body = response
-            .text()
-            .await
-            .map_err(|e| request_error("failed to read OpenAlex response", e))?;
+        let body =
+            read_bounded_text(response, MAX_API_RESPONSE_BYTES, "failed to read OpenAlex response")
+                .await?;
 
         parse_works(&body)
     }
@@ -251,7 +250,7 @@ fn work_to_paper(work: Work) -> std::result::Result<Paper, String> {
         authors: work
             .authorships
             .into_iter()
-            .filter_map(|authorship| authorship.author.display_name)
+            .filter_map(|authorship| authorship.author.and_then(|author| author.display_name))
             .map(|name| normalize(&name))
             .filter(|name| !name.is_empty())
             .collect(),
@@ -275,7 +274,7 @@ fn work_to_paper(work: Work) -> std::result::Result<Paper, String> {
 fn publication_date(work: &Work, id: &str) -> std::result::Result<DateTime<Utc>, String> {
     if let Some(raw) = &work.publication_date {
         if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-            return Ok(date.and_hms_opt(0, 0, 0).unwrap().and_utc());
+            return Ok(date.and_time(chrono::NaiveTime::MIN).and_utc());
         }
 
         tracing::warn!(raw, id, "unparseable OpenAlex publication_date");
@@ -284,7 +283,7 @@ fn publication_date(work: &Work, id: &str) -> std::result::Result<DateTime<Utc>,
     if let Some(year) = work.publication_year
         && let Some(date) = NaiveDate::from_ymd_opt(year, 1, 1)
     {
-        return Ok(date.and_hms_opt(0, 0, 0).unwrap().and_utc());
+        return Ok(date.and_time(chrono::NaiveTime::MIN).and_utc());
     }
 
     Err(format!("OpenAlex work {id} has no usable publication date"))
@@ -295,14 +294,14 @@ fn pdf_url(work: &Work, id: &str) -> String {
         .as_ref()
         .and_then(|location| location.pdf_url.clone())
         .or_else(|| {
-            work.open_access
-                .as_ref()
-                .and_then(|access| access.oa_url.clone())
-        })
-        .or_else(|| {
             work.locations
                 .iter()
                 .find_map(|location| location.pdf_url.clone())
+        })
+        .or_else(|| {
+            work.open_access
+                .as_ref()
+                .and_then(|access| access.oa_url.clone())
         })
         .or_else(|| {
             work.locations
@@ -394,7 +393,8 @@ struct Work {
 
 #[derive(Debug, Deserialize)]
 struct Authorship {
-    author: Author,
+    #[serde(default)]
+    author: Option<Author>,
 }
 
 #[derive(Debug, Deserialize)]

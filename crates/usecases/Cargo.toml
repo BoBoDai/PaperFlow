@@ -12,6 +12,7 @@ paperflow-core = { workspace = true }
 paperflow-adapters = { workspace = true }
 
 tokio = { workspace = true }
+futures-util = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

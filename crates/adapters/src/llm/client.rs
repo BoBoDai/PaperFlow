@@ -23,7 +23,7 @@ use super::prompts::{
     KEYWORDS_SYSTEM_PROMPT, build_qa_messages, persona_chat_messages, persona_opinion_messages,
     persona_review_messages, summary_messages, translate_messages,
 };
-use super::streaming::{AnswerStream, StreamChunk, next_sse_event};
+use super::streaming::{AnswerStream, StreamChunk, Utf8StreamDecoder, next_sse_event};
 use super::{LlmProvider, ReviewProvider};
 
 pub struct OpenAiCompatibleClient {
@@ -35,6 +35,8 @@ impl OpenAiCompatibleClient {
     pub fn new(config: Arc<RwLock<LlmConfig>>) -> Result<Self> {
         let http = reqwest::Client::builder()
             .user_agent(concat!("PaperFlow/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| Error::Config(format!("failed to build LLM HTTP client: {e}")))?;
 
@@ -57,7 +59,7 @@ impl OpenAiCompatibleClient {
         json_mode: bool,
         temperature: f64,
     ) -> Result<String> {
-        if !config.is_configured() {
+        if !config.has_usable_auth() {
             return Err(Error::Config("请先在设置中填写 API key".into()));
         }
 
@@ -68,15 +70,15 @@ impl OpenAiCompatibleClient {
 
         let body = build_chat_body(config, messages, max_tokens, json_mode, false, temperature);
 
-        let response = self
-            .http
-            .post(format!("{base_url}/chat/completions"))
-            .bearer_auth(config.api_key.trim())
-            .timeout(timeout)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| Error::Llm(transport_error("LLM request failed", e).to_string()))?;
+        let response = apply_auth(
+            self.http.post(format!("{base_url}/chat/completions")),
+            &config.api_key,
+        )
+        .timeout(timeout)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| Error::Llm(transport_error("LLM request failed", e).to_string()))?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -99,21 +101,20 @@ impl OpenAiCompatibleClient {
         &self,
         config: &LlmConfig,
     ) -> std::result::Result<LlmModelList, LlmEndpointError> {
-        if !config.is_configured() {
+        let base_url = normalize_base_url(&config.base_url).map_err(LlmEndpointError::missing)?;
+        if !config.has_usable_auth() {
             return Err(LlmEndpointError::missing("请先填写或保存 API Key"));
         }
 
-        let base_url = normalize_base_url(&config.base_url).map_err(LlmEndpointError::missing)?;
-
-        let response = self
-            .http
-            .get(format!("{base_url}/models"))
-            .bearer_auth(config.api_key.trim())
-            .header("Accept", "application/json")
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .map_err(|e| transport_error("model list request failed", e))?;
+        let response = apply_auth(
+            self.http.get(format!("{base_url}/models")),
+            &config.api_key,
+        )
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| transport_error("model list request failed", e))?;
 
         let request_id = request_id_from_headers(response.headers());
 
@@ -144,13 +145,12 @@ impl OpenAiCompatibleClient {
         &self,
         config: &LlmConfig,
     ) -> std::result::Result<ConnectionTestResult, LlmEndpointError> {
-        if !config.is_configured() {
-            return Err(LlmEndpointError::missing("请先填写或保存 API Key"));
-        }
-
         let base_url = normalize_base_url(&config.base_url).map_err(LlmEndpointError::missing)?;
         if config.model.trim().is_empty() {
             return Err(LlmEndpointError::missing("请填写模型名"));
+        }
+        if !config.has_usable_auth() {
+            return Err(LlmEndpointError::missing("请先填写或保存 API Key"));
         }
 
         let messages = vec![serde_json::json!({
@@ -160,15 +160,15 @@ impl OpenAiCompatibleClient {
         let body = build_chat_body(config, messages, 16, false, false, 0.2);
 
         let started = Instant::now();
-        let response = self
-            .http
-            .post(format!("{base_url}/chat/completions"))
-            .bearer_auth(config.api_key.trim())
-            .timeout(Duration::from_secs(30))
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| transport_error("connection test failed", e))?;
+        let response = apply_auth(
+            self.http.post(format!("{base_url}/chat/completions")),
+            &config.api_key,
+        )
+        .timeout(Duration::from_secs(30))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| transport_error("connection test failed", e))?;
 
         let latency_ms = started.elapsed().as_millis() as u64;
         let request_id = request_id_from_headers(response.headers());
@@ -178,6 +178,36 @@ impl OpenAiCompatibleClient {
             let headers = response.headers().clone();
             let body = response.text().await.unwrap_or_default();
             return Err(map_http_error(status, &headers, &body));
+        }
+
+        // Validate that the HTTP 200 payload is an actual chat completion JSON
+        // (and not a proxy HTML page or JSON error envelope).
+        let response_body = response
+            .text()
+            .await
+            .map_err(|e| transport_error("failed to read connection test response", e))?;
+        let parsed: serde_json::Value = serde_json::from_str(&response_body).map_err(|_| {
+            LlmEndpointError::invalid_response("端点返回了非 JSON 响应，请检查 Base URL")
+        })?;
+        if let Some(error_obj) = parsed.get("error") {
+            let provider_msg = error_obj
+                .get("message")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            return Err(LlmEndpointError {
+                kind: LlmErrorKind::InvalidResponse,
+                message: provider_msg
+                    .clone()
+                    .unwrap_or_else(|| "端点返回了错误响应".into()),
+                status: Some(200),
+                request_id,
+                provider_message: provider_msg,
+            });
+        }
+        if parsed.get("choices").and_then(|v| v.as_array()).is_none() {
+            return Err(LlmEndpointError::invalid_response(
+                "端点响应缺少 OpenAI 兼容的 choices 字段",
+            ));
         }
 
         Ok(ConnectionTestResult {
@@ -198,7 +228,7 @@ impl OpenAiCompatibleClient {
         on_delta: &mut (dyn FnMut(String) + Send),
         temperature: f64,
     ) -> Result<String> {
-        if !config.is_configured() {
+        if !config.has_usable_auth() {
             return Err(Error::Config("请先在设置中填写 API key".into()));
         }
         let base_url = normalize_base_url(&config.base_url).map_err(Error::Config)?;
@@ -208,15 +238,15 @@ impl OpenAiCompatibleClient {
 
         let body = build_chat_body(config, messages, max_tokens, false, true, temperature);
 
-        let response = self
-            .http
-            .post(format!("{base_url}/chat/completions"))
-            .bearer_auth(config.api_key.trim())
-            .timeout(timeout)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| Error::Llm(transport_error("LLM stream failed", e).to_string()))?;
+        let response = apply_auth(
+            self.http.post(format!("{base_url}/chat/completions")),
+            &config.api_key,
+        )
+        .timeout(timeout)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| Error::Llm(transport_error("LLM stream failed", e).to_string()))?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -228,6 +258,7 @@ impl OpenAiCompatibleClient {
         }
 
         let mut stream = response.bytes_stream();
+        let mut decoder = Utf8StreamDecoder::default();
         let mut buffer = String::new();
         let mut full_body = String::new();
         let mut answer_stream = AnswerStream::default();
@@ -237,47 +268,31 @@ impl OpenAiCompatibleClient {
             let chunk = chunk.map_err(|e| {
                 Error::Llm(transport_error("failed to read LLM stream", e).to_string())
             })?;
-            let text = String::from_utf8_lossy(&chunk);
-            full_body.push_str(&text);
+            let text = decoder.push(&chunk);
+            if !saw_event {
+                full_body.push_str(&text);
+            }
             buffer.push_str(&text);
 
             while let Some((index, length)) = next_sse_event(&buffer) {
                 let event: String = buffer.drain(..index + length).collect();
-
-                for line in event.lines() {
-                    let Some(data) = line.strip_prefix("data:") else {
-                        continue;
-                    };
-                    let data = data.trim();
-                    if data.is_empty() {
-                        continue;
-                    }
-
-                    saw_event = true;
-                    if data == "[DONE]" {
-                        continue;
-                    }
-
-                    match serde_json::from_str::<StreamChunk>(data) {
-                        Ok(parsed) => {
-                            if let Some(content) = parsed
-                                .choices
-                                .into_iter()
-                                .next()
-                                .and_then(|choice| choice.delta.content)
-                            {
-                                let out = answer_stream.push(&content);
-                                if !out.is_empty() {
-                                    on_delta(out);
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, data, "ignoring malformed SSE chunk");
-                        }
-                    }
-                }
+                process_sse_event(&event, &mut saw_event, &mut answer_stream, on_delta)?;
             }
+        }
+
+        let trailing = decoder.finish();
+        if !trailing.is_empty() {
+            if !saw_event {
+                full_body.push_str(&trailing);
+            }
+            buffer.push_str(&trailing);
+        }
+
+        // Process a trailing SSE event even when the gateway omitted the final
+        // blank line before closing the connection.
+        if !buffer.trim().is_empty() {
+            let remaining = std::mem::take(&mut buffer);
+            process_sse_event(&remaining, &mut saw_event, &mut answer_stream, on_delta)?;
         }
 
         if !saw_event {
@@ -285,6 +300,11 @@ impl OpenAiCompatibleClient {
             let content = parse_chat_content(&full_body)?;
             on_delta(content.clone());
             return Ok(content);
+        }
+
+        let flushed = answer_stream.flush();
+        if !flushed.is_empty() {
+            on_delta(flushed);
         }
 
         let answer = answer_stream.finish();
@@ -550,13 +570,21 @@ pub(crate) fn build_chat_body(
     temperature: f64,
 ) -> serde_json::Value {
     let capabilities = config.capabilities();
+    let model = config.model.trim();
 
     let mut body = serde_json::json!({
-        "model": config.model.trim(),
+        "model": model,
         "messages": messages,
-        "temperature": temperature,
         "stream": stream,
     });
+
+    let should_send_temperature = match config.compat.send_temperature {
+        Some(explicit) => explicit,
+        None => capabilities.send_temperature && !is_temperature_restricted_model(model),
+    };
+    if should_send_temperature {
+        body["temperature"] = serde_json::json!(temperature);
+    }
 
     let max_tokens = max_tokens.min(config.provider.max_output_tokens());
     body[capabilities.max_tokens_field.as_str()] = serde_json::json!(max_tokens);
@@ -582,4 +610,81 @@ pub(crate) fn build_chat_body(
     }
 
     body
+}
+
+fn apply_auth(request: reqwest::RequestBuilder, api_key: &str) -> reqwest::RequestBuilder {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        request
+    } else {
+        request.bearer_auth(trimmed)
+    }
+}
+
+/// OpenAI reasoning families reject non-default `temperature` values unless
+/// explicitly overridden by the user.
+fn is_temperature_restricted_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    lower == "o1"
+        || lower.starts_with("o1-")
+        || lower == "o3"
+        || lower.starts_with("o3-")
+        || lower == "o4"
+        || lower.starts_with("o4-")
+        || lower == "gpt-5"
+        || lower.starts_with("gpt-5-")
+}
+
+fn process_sse_event(
+    event: &str,
+    saw_event: &mut bool,
+    answer_stream: &mut AnswerStream,
+    on_delta: &mut (dyn FnMut(String) + Send),
+) -> Result<()> {
+    for line in event.lines() {
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data.is_empty() {
+            continue;
+        }
+
+        *saw_event = true;
+        if data == "[DONE]" {
+            continue;
+        }
+
+        if let Ok(raw_value) = serde_json::from_str::<serde_json::Value>(data)
+            && let Some(error_obj) = raw_value.get("error")
+        {
+            let message = error_obj
+                .get("message")
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| error_obj.to_string());
+            return Err(Error::Llm(format!("LLM stream error: {message}")));
+        }
+
+        match serde_json::from_str::<StreamChunk>(data) {
+            Ok(parsed) => {
+                if let Some(content) = parsed
+                    .choices
+                    .into_iter()
+                    .next()
+                    .and_then(|choice| choice.delta.content)
+                {
+                    let out = answer_stream.push(&content);
+                    if !out.is_empty() {
+                        on_delta(out);
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, data, "ignoring malformed SSE chunk");
+            }
+        }
+    }
+
+    Ok(())
 }

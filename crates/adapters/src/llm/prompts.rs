@@ -129,7 +129,7 @@ pub(crate) fn persona_review_messages(
         user.push_str(&format!("\n\nFull text (may be truncated):\n{context}"));
     } else {
         user.push_str(
-            "\n\nOnly the title and abstract are available. Judge cautiously, keep confidence at or below 60, and state that the judgment is preliminary.",
+            "\n\nOnly the title and abstract are available. Judge cautiously, keep confidence at or below 70, and state that the judgment is preliminary.",
         );
     }
 

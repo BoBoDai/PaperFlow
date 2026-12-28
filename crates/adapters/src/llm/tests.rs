@@ -137,6 +137,7 @@ fn compat_overrides_take_precedence() {
         max_tokens_field: Some(MaxTokensField::MaxCompletionTokens),
         thinking_mode: Some(ThinkingMode::Disabled),
         thinking_format: Some(ThinkingFormat::EnableThinking),
+        send_temperature: None,
     };
 
     let body = build_chat_body(&config, vec![], 10, true, false, 0.2);
@@ -388,6 +389,90 @@ fn rejects_unclosed_think_block() {
 
     assert_eq!(stream.push("<think>reasoning"), "");
     assert_eq!(stream.finish(), "");
+}
+
+#[test]
+fn handles_single_chunk_think_block_and_trailing_partial_tag() {
+    let mut single = AnswerStream::default();
+    assert_eq!(single.push("<think>reasoning</think>结论"), "结论");
+    assert_eq!(single.finish(), "结论");
+
+    let mut trailing = AnswerStream::default();
+    assert_eq!(trailing.push("条件 x <t"), "条件 x ");
+    assert_eq!(trailing.flush(), "<t");
+    assert_eq!(trailing.finish(), "条件 x <t");
+
+    let mut multi = AnswerStream::default();
+    assert_eq!(
+        multi.push("<THINK>a</THINK>第一段<think>b</think>第二段"),
+        "第一段第二段"
+    );
+    assert_eq!(multi.finish(), "第一段第二段");
+}
+
+#[test]
+fn strip_think_block_rejects_unclosed_leading_think() {
+    assert_eq!(strip_think_block("<think>truncated reasoning without close"), "");
+    assert_eq!(strip_think_block("<think>ok</think>\n正文"), "正文");
+}
+
+#[test]
+fn utf8_stream_decoder_preserves_multibyte_chinese_split_across_chunks() {
+    let expected = "扩散模型与大语言模型 🚀 结论：x < t";
+    let bytes = expected.as_bytes();
+
+    // Feed 1 byte at a time to stress every possible multi-byte UTF-8 boundary.
+    let mut decoder = Utf8StreamDecoder::default();
+    let mut decoded = String::new();
+    for byte in bytes {
+        decoded.push_str(&decoder.push(&[*byte]));
+    }
+    decoded.push_str(&decoder.finish());
+
+    assert_eq!(decoded, expected);
+    assert!(!decoded.contains('\u{FFFD}'));
+}
+
+#[test]
+fn local_endpoint_is_configured_without_api_key_while_cloud_requires_key() {
+    let local = LlmConfig {
+        api_key: String::new(),
+        base_url: "http://localhost:11434/v1".into(),
+        model: "qwen2.5:14b".into(),
+        provider: ProviderProfileId::Custom,
+        compat: LlmCompat::default(),
+    };
+    assert!(local.is_configured());
+    assert!(local.allows_anonymous_access());
+
+    let cloud_without_key = LlmConfig {
+        api_key: String::new(),
+        base_url: "https://api.deepseek.com".into(),
+        model: "deepseek-chat".into(),
+        provider: ProviderProfileId::DeepSeek,
+        compat: LlmCompat::default(),
+    };
+    assert!(!cloud_without_key.is_configured());
+    assert!(!cloud_without_key.allows_anonymous_access());
+}
+
+#[test]
+fn reasoning_models_and_compat_override_omit_temperature() {
+    let mut reasoning = config(ProviderProfileId::OpenAi);
+    reasoning.model = "o3-mini".into();
+    let body = build_chat_body(&reasoning, vec![], 64, false, false, 0.7);
+    assert!(body.get("temperature").is_none());
+
+    let mut disabled = config(ProviderProfileId::DeepSeek);
+    disabled.compat.send_temperature = Some(false);
+    let body = build_chat_body(&disabled, vec![], 64, false, false, 0.7);
+    assert!(body.get("temperature").is_none());
+}
+
+#[test]
+fn parse_keywords_accepts_fenced_json_and_strips_think() {
+    let fenced = "<think>translate</think>\n```JSON\n{\"keywords\": \"diffusion models\"}\n```";
+    assert_eq!(parse_keywords(fenced).unwrap(), "diffusion models");
 }
 
 #[test]

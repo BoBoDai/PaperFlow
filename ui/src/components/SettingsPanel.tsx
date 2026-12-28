@@ -114,13 +114,28 @@ export default function SettingsPanel({
   const probeRequests = useRef<Record<string, number>>({});
 
   useEffect(() => {
-    if (!open) return;
+    // Invalidate in-flight probe/model requests whenever the dialog opens or closes.
+    for (const id of Object.keys(modelRequests.current)) {
+      modelRequests.current[id] = (modelRequests.current[id] ?? 0) + 1;
+    }
+    for (const id of Object.keys(probeRequests.current)) {
+      probeRequests.current[id] = (probeRequests.current[id] ?? 0) + 1;
+    }
+
+    if (!open) {
+      // Drop sensitive key drafts and plaintext visibility immediately on close.
+      setKeyDrafts({});
+      setClearKeys({});
+      setKeyVisible(false);
+      return;
+    }
 
     let cancelled = false;
     setBusy(true);
     setError(null);
     setSaved(false);
     setPage('providers');
+    setKeyVisible(false);
 
     Promise.all([getLlmSettings(), getLlmProviderCatalog()])
       .then(([loaded, providerCatalog]) => {
@@ -146,6 +161,19 @@ export default function SettingsPanel({
       cancelled = true;
     };
   }, [open]);
+
+  useEffect(() => {
+    setKeyVisible(false);
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   const updateAcademicDirect = async (direct: boolean) => {
     if (networkBusy) return;
@@ -317,14 +345,23 @@ export default function SettingsPanel({
     setSaved(false);
   };
 
-  const buildProbeInput = (provider: LlmProviderView): LlmProbeInput => ({
-    provider_id: provider.id,
-    base_url: provider.base_url,
-    model: provider.model,
-    provider: provider.provider,
-    compat: provider.compat,
-    api_key: (keyDrafts[provider.id] ?? '').trim() || null,
-  });
+  const buildProbeInput = (provider: LlmProviderView): LlmProbeInput => {
+    const draftKey = (keyDrafts[provider.id] ?? '').trim();
+    const wantsClear = clearKeys[provider.id] === true;
+
+    return {
+      // Never ask the backend to reuse a saved key when the user entered a new
+      // key or marked the saved key for clearing. The backend also rejects
+      // reusing a saved key if base_url differs from the persisted endpoint.
+      provider_id:
+        !draftKey && !wantsClear && provider.has_api_key ? provider.id : null,
+      base_url: provider.base_url,
+      model: provider.model,
+      provider: provider.provider,
+      compat: provider.compat,
+      api_key: draftKey || null,
+    };
+  };
 
   const fetchModels = async (provider: LlmProviderView) => {
     const requestId = (modelRequests.current[provider.id] ?? 0) + 1;
@@ -437,6 +474,9 @@ export default function SettingsPanel({
     <div
       className="fixed inset-0 z-10 flex items-center justify-center bg-black/[0.55] p-6"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="设置"
     >
       <div
         className="flex h-[min(640px,100%)] w-[min(900px,100%)] flex-col overflow-hidden rounded-[14px] border border-border bg-bg-raised shadow-[0_24px_80px_rgba(0,0,0,0.45)]"

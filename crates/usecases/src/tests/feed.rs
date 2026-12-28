@@ -235,3 +235,45 @@ fn normalize_interests_trims_dedupes_and_caps() {
     assert_eq!(normalized[0], "topic 0");
     assert!(normalized.iter().all(|interest| !interest.starts_with(' ')));
 }
+
+#[tokio::test]
+async fn browse_feed_paginates_openalex_fallback_past_page_one() {
+    let app = app(
+        FakeSearch::with_feed(Vec::new()),
+        FakeSearch::with_feed(vec![paper("W1", "OpenAlex Paper", Source::OpenAlex)]),
+    );
+
+    let first = app
+        .browse_feed_with_source(&["llm".into()], 0, 1, None)
+        .await
+        .expect("page 1 should fall back to OpenAlex");
+    assert_eq!(first.source, Some(Source::OpenAlex));
+    assert!(first.has_more);
+
+    let second = app
+        .browse_feed_with_source(&["llm".into()], 1, 1, first.source)
+        .await
+        .expect("page 2 should stay pinned to OpenAlex");
+    assert_eq!(second.papers.len(), 1);
+    assert_eq!(second.source, Some(Source::OpenAlex));
+    assert_eq!(app.arxiv.feed_requests().len(), 1);
+    assert_eq!(app.openalex.feed_requests().len(), 2);
+}
+
+#[tokio::test]
+async fn browse_feed_dedupes_identical_translated_interests() {
+    let app = app_with_llm(
+        FakeSearch::with_feed(vec![paper("2401.1", "Paper", Source::Arxiv)]),
+        FakeLlm::translating("diffusion models"),
+        FakeSearch::with_feed(Vec::new()),
+    );
+
+    app.browse_feed(&["扩散模型".into(), "扩散生成模型".into()], 0, 12)
+        .await
+        .expect("feed should succeed");
+
+    assert_eq!(
+        app.arxiv.feed_requests()[0].interests,
+        vec!["diffusion models".to_string()]
+    );
+}

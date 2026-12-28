@@ -1,20 +1,20 @@
-//! IPC command —— 前端的唯一入口。
+//! IPC commands: the frontend's sole entry point into Rust.
 //!
-//! 每个 command 都是薄壳：取参数 → 调用 usecase → 返回。
-//! **不许在这里写业务逻辑**，否则 Tauri 就被焊死进架构里了。
-//!
-//! 错误一律转成 String 跨 IPC，且**不做任何降级** —— 失败就让前端知道，
-//! 不许返回空结果假装成功。
+//! Every command stays thin: parse inputs -> delegate to `paperflow-usecases`
+//! or `AppState` -> return result. Errors are never masked with empty values.
+
+use std::future::Future;
 
 use crate::AppState;
 use crate::settings::{LlmProbeInput, LlmSettingsInput, LlmSettingsView};
+use crate::tasks::TaskRegistry;
 use paperflow_adapters::{
     ConnectionTestResult, LlmEndpointError, LlmErrorKind, LlmModelList, ProviderProfileInfo,
     provider_catalog,
 };
 use paperflow_core::{
     FeedPage, FinalizeRequest, OpinionBatch, Paper, PersonaAnswer, PersonaChatRequest, QaRequest,
-    QaResponse, ReviewRequest, ReviewResult, SearchResponse, Summary, TranslateRequest,
+    QaResponse, ReviewRequest, ReviewResult, SearchResponse, Source, Summary, TranslateRequest,
     Translation,
 };
 use tauri::State;
@@ -26,7 +26,48 @@ fn to_ipc(e: paperflow_core::Error) -> String {
     e.to_string()
 }
 
-/// 检索论文
+/// Run a long-lived async command on a spawned task registered under
+/// `request_id` (when provided) so [`cancel_request`] can abort it immediately
+/// and drop the underlying HTTP stream.
+async fn run_cancellable<T, Fut>(
+    tasks: &TaskRegistry,
+    request_id: Option<String>,
+    future: Fut,
+) -> IpcResult<T>
+where
+    T: Send + 'static,
+    Fut: Future<Output = IpcResult<T>> + Send + 'static,
+{
+    let Some(id) = request_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    else {
+        return future.await;
+    };
+
+    let handle = tokio::spawn(future);
+    tasks.register(id.clone(), handle.abort_handle());
+    let outcome = handle.await;
+    tasks.remove(&id);
+
+    match outcome {
+        Ok(result) => result,
+        Err(join_error) if join_error.is_cancelled() => Err("请求已取消".into()),
+        Err(join_error) => Err(format!("任务异常终止: {join_error}")),
+    }
+}
+
+/// Abort an in-flight streaming, review, or PDF download command.
+#[tauri::command]
+pub fn cancel_request(state: State<'_, AppState>, request_id: String) -> bool {
+    let trimmed = request_id.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    state.tasks.cancel(trimmed)
+}
+
+/// Search papers across arXiv / OpenAlex.
 #[tauri::command]
 pub async fn search_papers(
     state: State<'_, AppState>,
@@ -40,71 +81,83 @@ pub async fn search_papers(
         .map_err(to_ipc)
 }
 
-/// 兴趣信息流：按最新发表时间返回一页论文
+/// Interest-based feed pinned to `source` when paginating past page 1.
 #[tauri::command]
 pub async fn browse_feed(
     state: State<'_, AppState>,
     interests: Vec<String>,
     offset: Option<usize>,
     limit: Option<usize>,
+    source: Option<Source>,
 ) -> IpcResult<FeedPage> {
     state
         .app
-        .browse_feed(
+        .browse_feed_with_source(
             &interests,
             offset.unwrap_or(0),
             limit.unwrap_or(paperflow_usecases::FEED_DEFAULT_LIMIT),
+            source,
         )
         .await
         .map_err(to_ipc)
 }
 
-/// 分析论文
+/// Summarize a paper (non-streaming).
 #[tauri::command]
 pub async fn summarize_paper(state: State<'_, AppState>, paper: Paper) -> IpcResult<Summary> {
     state.app.summarize(&paper).await.map_err(to_ipc)
 }
 
-/// 流式论文分析：增量通过 Channel 推送，结构化摘要作为命令返回值。
+/// Streaming paper summary: deltas via Channel, structured summary as return.
 #[tauri::command]
 pub async fn summarize_paper_stream(
     state: State<'_, AppState>,
     paper: Paper,
     on_event: tauri::ipc::Channel<String>,
+    request_id: Option<String>,
 ) -> IpcResult<Summary> {
+    let app = state.app.clone();
     let channel = on_event.clone();
 
-    state
-        .app
-        .summarize_stream(&paper, move |delta| {
-            let _ = channel.send(delta);
+    run_cancellable(&state.tasks, request_id, async move {
+        app.summarize_stream(&paper, move |delta| {
+            if let Err(error) = channel.send(delta) {
+                tracing::debug!(%error, "summary stream channel closed");
+            }
         })
         .await
         .map_err(to_ipc)
+    })
+    .await
 }
 
-/// 基于 PDF 上下文回答论文问题
+/// Answer a question over PDF context (non-streaming).
 #[tauri::command]
 pub async fn ask_paper(state: State<'_, AppState>, request: QaRequest) -> IpcResult<QaResponse> {
     state.app.ask_paper(request).await.map_err(to_ipc)
 }
 
-/// 流式问答：增量通过 Channel 推送，完整响应作为命令返回值。
+/// Streaming Q&A: deltas via Channel, full response as return value.
 #[tauri::command]
 pub async fn ask_paper_stream(
     state: State<'_, AppState>,
     request: QaRequest,
     on_event: tauri::ipc::Channel<String>,
+    request_id: Option<String>,
 ) -> IpcResult<QaResponse> {
+    let app = state.app.clone();
     let channel = on_event.clone();
 
-    state
-        .app
-        .ask_paper_stream(request, move |delta| {
-            let _ = channel.send(delta);
+    run_cancellable(&state.tasks, request_id, async move {
+        app.ask_paper_stream(request, move |delta| {
+            if let Err(error) = channel.send(delta) {
+                tracing::debug!(%error, "Q&A stream channel closed");
+            }
         })
         .await
         .map_err(to_ipc)
+    })
+    .await
 }
 
 /// Translate a text selection into Simplified Chinese.
@@ -122,16 +175,21 @@ pub async fn translate_text_stream(
     state: State<'_, AppState>,
     request: TranslateRequest,
     on_event: tauri::ipc::Channel<String>,
+    request_id: Option<String>,
 ) -> IpcResult<Translation> {
+    let app = state.app.clone();
     let channel = on_event.clone();
 
-    state
-        .app
-        .translate_text_stream(request, move |delta| {
-            let _ = channel.send(delta);
+    run_cancellable(&state.tasks, request_id, async move {
+        app.translate_text_stream(request, move |delta| {
+            if let Err(error) = channel.send(delta) {
+                tracing::debug!(%error, "translation stream channel closed");
+            }
         })
         .await
         .map_err(to_ipc)
+    })
+    .await
 }
 
 /// Toggle direct connections for arXiv/OpenAlex (bypassing the system proxy).
@@ -154,8 +212,13 @@ pub fn set_academic_direct(state: State<'_, AppState>, direct: bool) -> IpcResul
 pub async fn review_paper(
     state: State<'_, AppState>,
     request: ReviewRequest,
+    request_id: Option<String>,
 ) -> IpcResult<ReviewResult> {
-    state.app.review_paper(request).await.map_err(to_ipc)
+    let app = state.app.clone();
+    run_cancellable(&state.tasks, request_id, async move {
+        app.review_paper(request).await.map_err(to_ipc)
+    })
+    .await
 }
 
 /// Round-table group chat: streaming answer from one persona.
@@ -164,44 +227,60 @@ pub async fn persona_chat_stream(
     state: State<'_, AppState>,
     request: PersonaChatRequest,
     on_event: tauri::ipc::Channel<String>,
+    request_id: Option<String>,
 ) -> IpcResult<PersonaAnswer> {
+    let app = state.app.clone();
     let channel = on_event.clone();
 
-    state
-        .app
-        .persona_chat_stream(request, move |delta| {
-            let _ = channel.send(delta);
+    run_cancellable(&state.tasks, request_id, async move {
+        app.persona_chat_stream(request, move |delta| {
+            if let Err(error) = channel.send(delta) {
+                tracing::debug!(%error, "persona chat channel closed");
+            }
         })
         .await
         .map_err(to_ipc)
+    })
+    .await
 }
 
-/// 最终表态：三个脑独立给出意见并聚合。
+/// Collect three independent final opinions and aggregate them.
 #[tauri::command]
 pub async fn finalize_opinions(
     state: State<'_, AppState>,
     request: FinalizeRequest,
+    request_id: Option<String>,
 ) -> IpcResult<OpinionBatch> {
-    state.app.finalize_opinions(request).await.map_err(to_ipc)
+    let app = state.app.clone();
+    run_cancellable(&state.tasks, request_id, async move {
+        app.finalize_opinions(request).await.map_err(to_ipc)
+    })
+    .await
 }
 
-/// 下载 PDF，返回原始字节（前端收到 ArrayBuffer）
+/// Download a PDF and return raw bytes (`ArrayBuffer` in the frontend).
 #[tauri::command]
 pub async fn download_pdf(
     state: State<'_, AppState>,
     url: String,
+    request_id: Option<String>,
 ) -> IpcResult<tauri::ipc::Response> {
-    let bytes = state.pdf.fetch(&url).await.map_err(to_ipc)?;
+    let pdf = state.pdf.clone();
+    let bytes = run_cancellable(&state.tasks, request_id, async move {
+        pdf.fetch(&url).await.map_err(to_ipc)
+    })
+    .await?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// 读取当前 LLM 设置（不含 API key）
+/// Read current LLM settings (API keys are redacted).
 #[tauri::command]
 pub fn get_llm_settings(state: State<'_, AppState>) -> IpcResult<LlmSettingsView> {
     Ok(state.settings.current_view())
 }
 
-/// 保存 LLM 设置。API key 只写入本机凭据文件，不写日志、不回传。
+/// Persist LLM settings. API keys are written only to the local credentials
+/// store and are never logged or returned via IPC.
 #[tauri::command]
 pub fn save_llm_settings(
     state: State<'_, AppState>,
@@ -216,7 +295,7 @@ pub fn save_llm_settings(
     Ok(saved)
 }
 
-/// 内置 provider 预设目录
+/// Built-in provider preset catalog.
 #[tauri::command]
 pub fn get_llm_provider_catalog() -> Vec<ProviderProfileInfo> {
     provider_catalog()
@@ -232,7 +311,8 @@ fn missing_config(message: String) -> LlmEndpointError {
     }
 }
 
-/// 拉取 provider 可用模型；key 留空时使用已保存的 key
+/// Fetch available models for a provider; blank key reuses the saved key only
+/// when `base_url` matches the persisted endpoint.
 #[tauri::command]
 pub async fn fetch_llm_models(
     state: State<'_, AppState>,
@@ -246,7 +326,7 @@ pub async fn fetch_llm_models(
     state.app.llm.fetch_models(&config).await
 }
 
-/// 测试 provider 连接（endpoint + auth + model）
+/// Test a provider connection (endpoint + auth + model).
 #[tauri::command]
 pub async fn test_llm_connection(
     state: State<'_, AppState>,
@@ -260,9 +340,9 @@ pub async fn test_llm_connection(
     state.app.llm.test_connection(&config).await
 }
 
-/// 自检：前端可以用它确认 IPC 链路通不通
+/// Health check so the frontend can verify Tauri IPC connectivity.
 #[tauri::command]
 pub fn health() -> String {
-    tracing::info!("前端已连接 —— IPC 链路就绪");
+    tracing::info!("frontend connected — IPC ready");
     format!("paperflow {} 就绪", env!("CARGO_PKG_VERSION"))
 }

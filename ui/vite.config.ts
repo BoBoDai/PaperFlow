@@ -35,8 +35,8 @@ export default defineConfig({
   },
 
   build: {
-    // 目标要对齐最弱的那个 WebView：
-    // macOS WKWebView / Windows WebView2 / Linux WebKitGTK
-    target: ['es2021', 'chrome100', 'safari15'],
+    // Align with Tailwind v4 (`@property` / `color-mix`, Safari 16.4+ /
+    // macOS 13.3+ WKWebView) and `ui/tsconfig.json` (`ES2022`).
+    target: ['es2022', 'chrome111', 'safari16.4'],
   },
 });

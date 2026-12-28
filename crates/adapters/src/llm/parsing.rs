@@ -91,13 +91,23 @@ pub(crate) fn parse_chat_content(body: &str) -> Result<String> {
 }
 
 pub(crate) fn strip_think_block(content: &str) -> &str {
-    if let Some(position) = content.rfind("</think")
-        && let Some(end) = content[position..].find('>')
+    let trimmed = content.trim();
+    if let Some(position) = trimmed.rfind("</think")
+        && let Some(end) = trimmed[position..].find('>')
     {
-        return content[position + end + 1..].trim();
+        return trimmed[position + end + 1..].trim();
     }
 
-    content.trim()
+    // If the response was truncated inside a leading `<think>` block, never
+    // leak raw reasoning prose as the final output.
+    if trimmed
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("<think"))
+    {
+        return "";
+    }
+
+    trimmed
 }
 
 #[derive(Debug, Deserialize)]
@@ -263,7 +273,14 @@ fn extract_json_payload(content: &str) -> Result<&str> {
     }
 
     if let Some(rest) = text.strip_prefix("```") {
-        let rest = rest.strip_prefix("json").unwrap_or(rest);
+        let rest = if rest
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("json"))
+        {
+            &rest[4..]
+        } else {
+            rest
+        };
         let rest = rest.trim_start();
         let end = rest.rfind("```").ok_or_else(|| {
             Error::InvalidLlmOutput("JSON payload has an unterminated code fence".into())
@@ -370,9 +387,10 @@ pub(crate) fn parse_persona_opinion(content: &str, persona: PersonaId) -> Result
 }
 
 pub(crate) fn parse_keywords(content: &str) -> Result<String> {
-    let payload: KeywordsPayload = serde_json::from_str(content).map_err(|e| {
-        Error::InvalidLlmOutput(format!("keywords JSON does not match the schema: {e}"))
-    })?;
+    let payload: KeywordsPayload =
+        serde_json::from_str(extract_json_payload(content)?).map_err(|e| {
+            Error::InvalidLlmOutput(format!("keywords JSON does not match the schema: {e}"))
+        })?;
 
     let keywords = payload.keywords.trim().to_string();
     if keywords.is_empty() {

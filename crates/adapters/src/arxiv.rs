@@ -17,7 +17,7 @@ use quick_xml::de::from_str;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::search::{PaperSearch, request_error};
+use crate::search::{MAX_API_RESPONSE_BYTES, PaperSearch, read_bounded_text, request_error};
 
 const ARXIV_API: &str = "https://export.arxiv.org/api/query";
 
@@ -104,8 +104,13 @@ impl PaperSearch for ArxivHttpClient {
             return Ok(Vec::new());
         }
 
+        let sanitized = sanitize_term(query);
+        if sanitized.is_empty() {
+            return Ok(Vec::new());
+        }
+
         // Quote the free-text query so multi-word phrases stay together.
-        let search_query = format!("all:\"{}\"", query.replace('"', " "));
+        let search_query = format!("all:\"{sanitized}\"");
         self.fetch(&search_query, 0, limit, false).await
     }
 
@@ -169,10 +174,8 @@ impl ArxivHttpClient {
             .error_for_status()
             .map_err(|e| request_error("arXiv returned an error status", e))?;
 
-        let body = response
-            .text()
-            .await
-            .map_err(|e| request_error("failed to read arXiv response", e))?;
+        let body = read_bounded_text(response, MAX_API_RESPONSE_BYTES, "failed to read arXiv response")
+            .await?;
 
         parse_feed(&body)
     }
@@ -194,7 +197,15 @@ fn build_feed_query(interests: &[String]) -> Option<String> {
 }
 
 fn sanitize_term(raw: &str) -> String {
-    raw.replace(['"', '\\'], " ")
+    raw.chars()
+        .map(|c| {
+            if matches!(c, '"' | '\\') || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -206,12 +217,13 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Paper>> {
         from_str(xml).map_err(|e| Error::Parse(format!("invalid arXiv Atom feed: {e}")))?;
 
     // arXiv reports API-level failures as a normal HTTP 200 entry whose title
-    // is literally "Error"; the summary carries the reason.
-    if let Some(error) = feed
-        .entries
-        .iter()
-        .find(|entry| normalize(&entry.title).eq_ignore_ascii_case("error"))
-    {
+    // is "Error" and whose `<id>` points at `arxiv.org/api/errors` (or has no
+    // valid arXiv `/abs/` id); checking `<id>` prevents false positives on a
+    // legitimate paper titled "Error".
+    if let Some(error) = feed.entries.iter().find(|entry| {
+        normalize(&entry.title).eq_ignore_ascii_case("error")
+            && (entry.id.contains("/api/errors") || !entry.id.contains("/abs/"))
+    }) {
         return Err(Error::Parse(format!(
             "arXiv API error: {}",
             normalize(&error.summary)
@@ -223,6 +235,9 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Paper>> {
 
 fn entry_to_paper(entry: AtomEntry) -> Result<Paper> {
     let id = arxiv_id(&entry.id);
+    if id.is_empty() {
+        return Err(Error::Parse("arXiv entry has no id".into()));
+    }
 
     let title = normalize(&entry.title);
     if title.is_empty() {
@@ -237,7 +252,7 @@ fn entry_to_paper(entry: AtomEntry) -> Result<Paper> {
         .links
         .iter()
         .find(|link| link.title.as_deref() == Some("pdf") || link.href.contains("/pdf/"))
-        .map(|link| link.href.clone())
+        .map(|link| normalize_arxiv_pdf_url(&link.href))
         .unwrap_or_else(|| format!("https://arxiv.org/pdf/{id}"));
 
     Ok(Paper {
@@ -283,6 +298,19 @@ fn arxiv_id(raw: &str) -> String {
 /// Atom text nodes keep the line breaks used to wrap long titles/abstracts.
 fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Upgrade `http://arxiv.org/...` PDF links returned by the Atom feed to HTTPS
+/// so `PdfFetcher`'s HTTPS-only policy accepts them.
+fn normalize_arxiv_pdf_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("http://arxiv.org/") {
+        format!("https://arxiv.org/{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("http://export.arxiv.org/") {
+        format!("https://arxiv.org/{rest}")
+    } else {
+        trimmed.to_string()
+    }
 }
 
 #[derive(Debug, Deserialize)]

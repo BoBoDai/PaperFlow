@@ -42,7 +42,7 @@ pub(crate) use parsing::{
 #[cfg(test)]
 pub(crate) use prompts::build_qa_messages;
 #[cfg(test)]
-pub(crate) use streaming::{AnswerStream, next_sse_event};
+pub(crate) use streaming::{AnswerStream, Utf8StreamDecoder, next_sse_event};
 
 /// The LLM operations the application needs.
 ///

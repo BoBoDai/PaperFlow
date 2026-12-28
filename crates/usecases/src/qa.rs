@@ -115,5 +115,11 @@ fn sanitize_history(history: Vec<QaTurn>) -> Vec<QaTurn> {
         total -= char_count(&removed.content);
     }
 
+    // Drop any orphaned leading assistant turns left behind by trimming so
+    // strict OpenAI-compatible gateways receive a user-first history.
+    while turns.first().is_some_and(|turn| turn.role == QaRole::Assistant) {
+        turns.remove(0);
+    }
+
     turns
 }

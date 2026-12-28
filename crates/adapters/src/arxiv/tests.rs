@@ -107,6 +107,24 @@ fn feed_query_is_none_without_interests() {
     assert_eq!(build_feed_query(&[" ".into()]), None);
 }
 
+#[test]
+fn upgrades_http_arxiv_pdf_link_and_allows_paper_titled_error() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>http://arxiv.org/abs/2501.00001v1</id>
+        <published>2025-01-01T00:00:00Z</published>
+        <title>Error</title>
+        <summary>A paper about error analysis.</summary>
+        <link title="pdf" href="http://arxiv.org/pdf/2501.00001v1" rel="related" type="application/pdf"/>
+      </entry>
+    </feed>"#;
+
+    let papers = parse_feed(xml).expect("legitimate /abs/ paper titled Error should parse");
+    assert_eq!(papers.len(), 1);
+    assert_eq!(papers[0].pdf_url, "https://arxiv.org/pdf/2501.00001v1");
+}
+
 #[tokio::test]
 #[ignore = "hits the live arXiv API"]
 async fn live_search_returns_papers() {

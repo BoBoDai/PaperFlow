@@ -41,14 +41,32 @@ pub(crate) fn truncate_context(context: &str, budget: usize, keep_tail: bool) ->
 
 /// Keep whole recent turns until the character budget is exhausted.
 ///
-/// The most recent turn is always kept even when it alone exceeds the budget,
-/// because dropping it would remove the message the user is asking about.
+/// Blank turns are dropped. The most recent non-empty turn is always kept, but
+/// truncated to `budget` characters so a single oversized message can never
+/// bypass the prompt budget.
 pub(crate) fn trim_transcript(turns: Vec<MagiTurn>, budget: usize) -> Vec<MagiTurn> {
+    if budget == 0 {
+        return Vec::new();
+    }
+
     let mut kept = Vec::new();
     let mut total = 0;
 
-    for turn in turns.into_iter().rev() {
+    for mut turn in turns.into_iter().rev() {
+        let trimmed = turn.content.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.len() != turn.content.len() {
+            turn.content = trimmed.to_string();
+        }
+
         let length = char_count(&turn.content);
+        if kept.is_empty() && length > budget {
+            turn.content = turn.content.chars().take(budget).collect();
+            kept.push(turn);
+            break;
+        }
         if !kept.is_empty() && total + length > budget {
             break;
         }
@@ -108,13 +126,20 @@ mod tests {
     }
 
     #[test]
-    fn always_keeps_the_latest_turn() {
-        let turns = vec![MagiTurn {
-            persona: None,
-            content: "a very long latest question".into(),
-        }];
+    fn truncates_oversized_latest_turn_to_budget_and_drops_blank_turns() {
+        let turns = vec![
+            MagiTurn {
+                persona: None,
+                content: "   ".into(),
+            },
+            MagiTurn {
+                persona: None,
+                content: "a very long latest question".into(),
+            },
+        ];
 
         let kept = trim_transcript(turns, 4);
         assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].content, "a ve");
     }
 }

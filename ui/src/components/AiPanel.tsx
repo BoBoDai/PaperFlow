@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { askPaperStream, translateTextStream } from '../api/ipc';
+import {
+  askPaperStream,
+  cancelRequest,
+  nextRequestId,
+  translateTextStream,
+} from '../api/ipc';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type { Paper, QaScope, QaTurn, Summary, Translation } from '../types';
 
@@ -76,8 +81,31 @@ export default function AiPanel({
   } | null>(null);
 
   const requestIdRef = useRef(0);
+  const translateRequestIdRef = useRef(0);
+  const activeAskTaskRef = useRef<string | null>(null);
+  const activeTranslateTaskRef = useRef<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const translationCache = useRef(new Map<string, Translation>());
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      requestIdRef.current += 1;
+      translateRequestIdRef.current += 1;
+      if (activeAskTaskRef.current) {
+        void cancelRequest(activeAskTaskRef.current);
+        activeAskTaskRef.current = null;
+      }
+      if (activeTranslateTaskRef.current) {
+        void cancelRequest(activeTranslateTaskRef.current);
+        activeTranslateTaskRef.current = null;
+      }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (selectionText) setTab('chat');
@@ -163,6 +191,11 @@ export default function AiPanel({
         );
       }
 
+      if (requestId !== requestIdRef.current) return;
+
+      const taskId = nextRequestId('ask');
+      activeAskTaskRef.current = taskId;
+
       const response = await askPaperStream(
         {
           paper,
@@ -182,8 +215,12 @@ export default function AiPanel({
             ),
           );
         },
+        taskId,
       );
 
+      if (activeAskTaskRef.current === taskId) {
+        activeAskTaskRef.current = null;
+      }
       if (requestId !== requestIdRef.current) return;
 
       setMessages((current) =>
@@ -232,6 +269,7 @@ export default function AiPanel({
     const text = selectionText.trim();
     if (!text || busy || translationBusy) return;
 
+    const requestId = ++translateRequestIdRef.current;
     const id = messageId();
     const cached = translationCache.current.get(text);
 
@@ -258,17 +296,26 @@ export default function AiPanel({
       return;
     }
 
-    try {
-      const translation = await translateTextStream({ text }, (delta) => {
-        setMessages((current) =>
-          current.map((message) =>
-            message.id === id
-              ? { ...message, content: message.content + delta }
-              : message,
-          ),
-        );
-      });
+    const taskId = nextRequestId('translate');
+    activeTranslateTaskRef.current = taskId;
 
+    try {
+      const translation = await translateTextStream(
+        { text },
+        (delta) => {
+          if (requestId !== translateRequestIdRef.current) return;
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === id
+                ? { ...message, content: message.content + delta }
+                : message,
+            ),
+          );
+        },
+        taskId,
+      );
+
+      if (requestId !== translateRequestIdRef.current) return;
       translationCache.current.set(text, translation);
       setMessages((current) =>
         current.map((message) =>
@@ -284,6 +331,7 @@ export default function AiPanel({
         ),
       );
     } catch (error: unknown) {
+      if (requestId !== translateRequestIdRef.current) return;
       setMessages((current) =>
         current.map((message) =>
           message.id === id
@@ -297,7 +345,12 @@ export default function AiPanel({
         ),
       );
     } finally {
-      setTranslationBusy(false);
+      if (activeTranslateTaskRef.current === taskId) {
+        activeTranslateTaskRef.current = null;
+      }
+      if (requestId === translateRequestIdRef.current) {
+        setTranslationBusy(false);
+      }
     }
   };
 
@@ -305,7 +358,13 @@ export default function AiPanel({
     try {
       await navigator.clipboard.writeText(message.content);
       setCopiedId(message.id);
-      window.setTimeout(() => setCopiedId(null), 1500);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedId(null);
+      }, 1500);
     } catch {
       // Clipboard access can be denied; the text stays selectable.
     }

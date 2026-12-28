@@ -135,6 +135,25 @@ fn feed_filter_is_none_without_interests() {
     assert_eq!(build_feed_filter(&["  ".into()], today), None);
 }
 
+#[test]
+fn handles_null_author_and_prefers_direct_location_pdf_url() {
+    let json = r#"{
+      "results": [{
+        "id": "https://openalex.org/W42",
+        "title": "Robust OpenAlex Paper",
+        "publication_date": "2025-05-01",
+        "authorships": [{"author": null}, {"author": {"display_name": "Alice"}}],
+        "open_access": {"oa_url": "https://publisher.example/landing-html"},
+        "locations": [{"pdf_url": "https://repo.example/paper.pdf"}]
+      }]
+    }"#;
+
+    let papers = parse_works(json).expect("null author should not break work parsing");
+    assert_eq!(papers.len(), 1);
+    assert_eq!(papers[0].authors, vec!["Alice"]);
+    assert_eq!(papers[0].pdf_url, "https://repo.example/paper.pdf");
+}
+
 #[tokio::test]
 #[ignore = "hits the live OpenAlex API"]
 async fn live_search_returns_papers() {

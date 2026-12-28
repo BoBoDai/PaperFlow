@@ -42,6 +42,10 @@ pub struct FeedPage {
     pub papers: Vec<Paper>,
     /// True when the source returned a full page before deduplication.
     pub has_more: bool,
+    /// The source that served this page, so subsequent pages stay pinned to
+    /// the same source instead of switching mid-pagination.
+    #[serde(default)]
+    pub source: Option<Source>,
 }
 
 /// Search results plus the query that was actually sent to the sources.
@@ -55,14 +59,21 @@ pub struct SearchResponse {
 }
 
 impl Paper {
-    /// 跨源去重用的键。
+    /// Cross-source deduplication key based on normalized title.
     ///
-    /// arXiv 和 Semantic Scholar 对同一篇论文的 id 不同，所以用归一化标题。
+    /// Punctuation and hyphens become word separators rather than being deleted
+    /// so titles like `"Self-Supervised"` and `"Self Supervised"` match.
     pub fn dedup_key(&self) -> String {
         self.title
             .to_lowercase()
             .chars()
-            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+            .map(|c| {
+                if c.is_alphanumeric() || c.is_whitespace() {
+                    c
+                } else {
+                    ' '
+                }
+            })
             .collect::<String>()
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -91,6 +102,10 @@ mod tests {
         assert_eq!(
             mk("Attention Is All You Need!").dedup_key(),
             mk("attention   is all you need").dedup_key()
+        );
+        assert_eq!(
+            mk("Self-Supervised Pre-Training").dedup_key(),
+            mk("Self Supervised Pre Training").dedup_key()
         );
     }
 }

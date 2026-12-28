@@ -36,6 +36,43 @@ pub(crate) fn describe_error(
     message
 }
 
+pub(crate) const MAX_API_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
 pub(crate) fn request_error(context: &str, error: reqwest::Error) -> Error {
     Error::Network(describe_error(context, &error))
+}
+
+/// Read a UTF-8 HTTP response body up to `max_bytes` so a runaway or hostile
+/// upstream cannot exhaust application memory.
+pub(crate) async fn read_bounded_text(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+    context: &str,
+) -> Result<String> {
+    if let Some(length) = response.content_length()
+        && length > max_bytes as u64
+    {
+        return Err(Error::Network(format!(
+            "{context}: response exceeds {} MiB limit",
+            max_bytes / (1024 * 1024)
+        )));
+    }
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| request_error(context, e))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(Error::Network(format!(
+                "{context}: response exceeds {} MiB limit",
+                max_bytes / (1024 * 1024)
+            )));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    String::from_utf8(bytes)
+        .map_err(|e| Error::Parse(format!("{context}: invalid UTF-8 response: {e}")))
 }

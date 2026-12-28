@@ -1,27 +1,93 @@
-//! PaperFlow 桌面应用
+//! PaperFlow desktop shell.
 //!
-//! 这一层是**壳**：装配适配器、注册 IPC command、开窗口。
-//! 业务逻辑一律在 `paperflow-usecases`，这里只做转接。
+//! Wires adapters into `AppState`, configures logging, and registers IPC
+//! commands. Domain logic lives in `paperflow-usecases`.
 
 mod commands;
 mod credentials;
 mod settings;
+mod tasks;
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use paperflow_adapters::{ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient, PdfFetcher};
 use paperflow_usecases::App;
 use settings::SettingsManager;
+use tasks::TaskRegistry;
 use tauri::Manager;
 
-/// 跨 IPC 共享的应用上下文
+const MAX_LOG_FILE_BYTES: u64 = 5 * 1024 * 1024;
+static LOG_FILE: OnceLock<Mutex<File>> = OnceLock::new();
+
+/// Shared IPC application state.
 pub struct AppState {
-    pub app: App<ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient>,
+    pub app: Arc<App<ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient>>,
     pub settings: SettingsManager,
-    pub pdf: PdfFetcher,
+    pub pdf: Arc<PdfFetcher>,
+    pub tasks: Arc<TaskRegistry>,
+}
+
+/// Writes tracing output to stderr and, once initialized in `setup`, also to
+/// the platform log file so GUI launches on macOS/Windows/Linux retain
+/// warnings and errors.
+struct TeeWriter;
+
+impl Write for TeeWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let _ = io::stderr().write_all(buf);
+        if let Some(lock) = LOG_FILE.get()
+            && let Ok(mut file) = lock.lock()
+        {
+            let _ = file.write_all(buf);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let _ = io::stderr().flush();
+        if let Some(lock) = LOG_FILE.get()
+            && let Ok(mut file) = lock.lock()
+        {
+            let _ = file.flush();
+        }
+        Ok(())
+    }
+}
+
+fn init_file_logging(log_dir: &Path) {
+    if fs::create_dir_all(log_dir).is_err() {
+        return;
+    }
+
+    let log_path = log_dir.join("paperflow.log");
+    if let Ok(meta) = fs::metadata(&log_path)
+        && meta.len() >= MAX_LOG_FILE_BYTES
+    {
+        let rotated = log_dir.join("paperflow.log.1");
+        let _ = fs::rename(&log_path, rotated);
+    }
+
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+
+    if let Ok(file) = options.open(&log_path) {
+        let _ = LOG_FILE.set(Mutex::new(file));
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(|| TeeWriter)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "paperflow=debug,tauri=info".into()),
@@ -30,10 +96,13 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
+            if let Ok(log_dir) = app.path().app_log_dir() {
+                init_file_logging(&log_dir);
+            }
+
             let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
             let settings = SettingsManager::load(config_dir);
 
-            // 适配器的装配点。
             let arxiv = ArxivHttpClient::new().map_err(|e| e.to_string())?;
             let openalex = OpenAlexHttpClient::new().map_err(|e| e.to_string())?;
             arxiv.set_direct(settings.academic_direct());
@@ -44,13 +113,14 @@ pub fn run() {
                 .app_cache_dir()
                 .map_err(|e| e.to_string())?
                 .join("pdfs");
-            let pdf = PdfFetcher::new(pdf_cache_dir).map_err(|e| e.to_string())?;
+            let pdf = Arc::new(PdfFetcher::new(pdf_cache_dir).map_err(|e| e.to_string())?);
             let llm = OpenAiCompatibleClient::new(settings.shared()).map_err(|e| e.to_string())?;
 
             app.manage(AppState {
-                app: App::new(arxiv, llm, openalex),
+                app: Arc::new(App::new(arxiv, llm, openalex)),
                 settings,
                 pdf,
+                tasks: Arc::new(TaskRegistry::default()),
             });
 
             Ok(())
@@ -75,6 +145,7 @@ pub fn run() {
             commands::persona_chat_stream,
             commands::finalize_opinions,
             commands::download_pdf,
+            commands::cancel_request,
         ])
         .run(tauri::generate_context!())
         .expect("PaperFlow 启动失败");

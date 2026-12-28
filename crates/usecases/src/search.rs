@@ -16,13 +16,14 @@ impl<A: PaperSearch, L: LlmProvider, O: PaperSearch> App<A, L, O> {
     /// 返回值包含实际发送给数据源的英文查询，前端可以展示给用户。
     pub async fn search_papers(&self, query: &str, limit: usize) -> Result<SearchResponse> {
         let query = query.trim();
-        if query.is_empty() {
+        if query.is_empty() || limit == 0 {
             return Ok(SearchResponse {
                 papers: Vec::new(),
                 query: String::new(),
             });
         }
 
+        let limit = limit.clamp(1, 100);
         let search_query = self.effective_query(query).await?;
 
         let papers = match self.arxiv.search(&search_query, limit).await {

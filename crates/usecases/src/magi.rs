@@ -1,14 +1,19 @@
 //! Group-chat and final-opinion usecases for the three-brain panel.
 
+use std::collections::HashSet;
+
 use paperflow_adapters::{LlmProvider, PaperSearch, ReviewProvider};
 use paperflow_core::{
     Error, FinalizeRequest, OpinionBatch, OpinionOutcome, PersonaAnswer, PersonaChatRequest,
-    PersonaId, Result,
+    PersonaId, Result, ReviewContext,
 };
 
 use super::budget::{char_count, trim_transcript, truncate_context};
 use super::review::aggregate_opinions;
-use super::{App, MAGI_QUESTION_BUDGET, MAGI_TRANSCRIPT_BUDGET, QA_CONTEXT_BUDGET};
+use super::{
+    App, MAGI_ABSTRACT_CONFIDENCE_CAP, MAGI_QUESTION_BUDGET, MAGI_TRANSCRIPT_BUDGET,
+    QA_CONTEXT_BUDGET,
+};
 
 impl<A: PaperSearch, L: LlmProvider + ReviewProvider, O: PaperSearch> App<A, L, O> {
     /// One persona's streamed reply in the shared group chat.
@@ -26,6 +31,18 @@ impl<A: PaperSearch, L: LlmProvider + ReviewProvider, O: PaperSearch> App<A, L, 
         request.context = context;
         request.transcript = trim_transcript(request.transcript, MAGI_TRANSCRIPT_BUDGET);
 
+        if request
+            .own_review
+            .as_ref()
+            .is_some_and(|review| review.persona != request.persona)
+        {
+            request.own_review = None;
+        }
+        let mut seen_peers = HashSet::new();
+        request
+            .panel_reviews
+            .retain(|review| review.persona != request.persona && seen_peers.insert(review.persona));
+
         self.llm.persona_chat_stream(&request, &mut on_delta).await
     }
 
@@ -39,6 +56,7 @@ impl<A: PaperSearch, L: LlmProvider + ReviewProvider, O: PaperSearch> App<A, L, 
         request.question = question;
         request.context = context;
         request.transcript = trim_transcript(request.transcript, MAGI_TRANSCRIPT_BUDGET);
+        let cap_confidence = request.review_context != Some(ReviewContext::FullText);
 
         let rigor = request.opinion_request(PersonaId::Rigor);
         let repro = request.opinion_request(PersonaId::Repro);
@@ -54,7 +72,12 @@ impl<A: PaperSearch, L: LlmProvider + ReviewProvider, O: PaperSearch> App<A, L, 
             .into_iter()
             .zip([rigor, repro, insight])
             .map(|(persona, result)| match result {
-                Ok(opinion) => OpinionOutcome::Ok { opinion },
+                Ok(mut opinion) => {
+                    if cap_confidence {
+                        opinion.confidence = opinion.confidence.min(MAGI_ABSTRACT_CONFIDENCE_CAP);
+                    }
+                    OpinionOutcome::Ok { opinion }
+                }
                 Err(error) => OpinionOutcome::Failed {
                     persona,
                     message: error.to_string(),

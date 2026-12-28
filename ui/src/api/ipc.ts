@@ -1,8 +1,8 @@
 /**
- * IPC 封装 —— 前端与 Rust 之间的唯一通道。
+ * IPC wrapper: the frontend's sole channel into Rust.
  *
- * 组件不直接调 `invoke`，都走这里。将来若要加 Web 版（换 HTTP），
- * 只改这个文件。
+ * Components call these typed wrappers instead of importing `@tauri-apps/api`
+ * directly.
  */
 
 import { Channel, invoke } from '@tauri-apps/api/core';
@@ -24,12 +24,29 @@ import type {
   ReviewRequest,
   ReviewResult,
   SearchResponse,
+  Source,
   Summary,
   TranslateRequest,
   Translation,
 } from '../types';
 
-/** 在普通浏览器里跑（没经过 Tauri）时，invoke 会抛错 */
+let requestCounter = 0;
+
+export function nextRequestId(prefix: string): string {
+  requestCounter += 1;
+  return `${prefix}-${Date.now()}-${requestCounter}`;
+}
+
+export async function cancelRequest(requestId: string): Promise<boolean> {
+  if (!requestId) return false;
+  try {
+    return await invoke<boolean>('cancel_request', { requestId });
+  } catch {
+    return false;
+  }
+}
+
+/** True when running inside the Tauri desktop shell (false in a plain browser). */
 export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -49,8 +66,9 @@ export async function browseFeed(
   interests: string[],
   offset = 0,
   limit = 12,
+  source: Source | null = null,
 ): Promise<FeedPage> {
-  return invoke<FeedPage>('browse_feed', { interests, offset, limit });
+  return invoke<FeedPage>('browse_feed', { interests, offset, limit, source });
 }
 
 export async function summarizePaper(paper: Paper): Promise<Summary> {
@@ -60,6 +78,7 @@ export async function summarizePaper(paper: Paper): Promise<Summary> {
 export async function summarizePaperStream(
   paper: Paper,
   onDelta: (delta: string) => void,
+  requestId?: string,
 ): Promise<Summary> {
   const channel = new Channel<string>();
   channel.onmessage = onDelta;
@@ -67,6 +86,7 @@ export async function summarizePaperStream(
   return invoke<Summary>('summarize_paper_stream', {
     paper,
     onEvent: channel,
+    requestId: requestId ?? null,
   });
 }
 
@@ -108,11 +128,16 @@ export async function askPaper(request: QaRequest): Promise<QaResponse> {
 export async function askPaperStream(
   request: QaRequest,
   onDelta: (delta: string) => void,
+  requestId?: string,
 ): Promise<QaResponse> {
   const channel = new Channel<string>();
   channel.onmessage = onDelta;
 
-  return invoke<QaResponse>('ask_paper_stream', { request, onEvent: channel });
+  return invoke<QaResponse>('ask_paper_stream', {
+    request,
+    onEvent: channel,
+    requestId: requestId ?? null,
+  });
 }
 
 export async function translateText(
@@ -124,6 +149,7 @@ export async function translateText(
 export async function translateTextStream(
   request: TranslateRequest,
   onDelta: (delta: string) => void,
+  requestId?: string,
 ): Promise<Translation> {
   const channel = new Channel<string>();
   channel.onmessage = onDelta;
@@ -131,18 +157,24 @@ export async function translateTextStream(
   return invoke<Translation>('translate_text_stream', {
     request,
     onEvent: channel,
+    requestId: requestId ?? null,
   });
 }
 
 export async function reviewPaper(
   request: ReviewRequest,
+  requestId?: string,
 ): Promise<ReviewResult> {
-  return invoke<ReviewResult>('review_paper', { request });
+  return invoke<ReviewResult>('review_paper', {
+    request,
+    requestId: requestId ?? null,
+  });
 }
 
 export async function personaChatStream(
   request: PersonaChatRequest,
   onDelta: (delta: string) => void,
+  requestId?: string,
 ): Promise<PersonaAnswer> {
   const channel = new Channel<string>();
   channel.onmessage = onDelta;
@@ -150,24 +182,41 @@ export async function personaChatStream(
   return invoke<PersonaAnswer>('persona_chat_stream', {
     request,
     onEvent: channel,
+    requestId: requestId ?? null,
   });
 }
 
 export async function finalizeOpinions(
   request: FinalizeRequest,
+  requestId?: string,
 ): Promise<OpinionBatch> {
-  return invoke<OpinionBatch>('finalize_opinions', { request });
+  return invoke<OpinionBatch>('finalize_opinions', {
+    request,
+    requestId: requestId ?? null,
+  });
 }
 
 const pdfRequests = new Map<string, Promise<ArrayBuffer>>();
 
+/**
+ * Download a PDF via Rust with in-flight deduplication.
+ *
+ * Each caller receives an independent copy (`slice(0)`) so transferring the
+ * underlying ArrayBuffer to a PDF.js Web Worker cannot detach another
+ * concurrent caller's buffer.
+ */
 export async function downloadPdf(url: string): Promise<ArrayBuffer> {
-  const existing = pdfRequests.get(url);
-  if (existing) return existing;
+  let shared = pdfRequests.get(url);
+  if (!shared) {
+    shared = invoke<ArrayBuffer>('download_pdf', {
+      url,
+      requestId: null,
+    }).finally(() => {
+      pdfRequests.delete(url);
+    });
+    pdfRequests.set(url, shared);
+  }
 
-  const request = invoke<ArrayBuffer>('download_pdf', { url }).finally(() => {
-    pdfRequests.delete(url);
-  });
-  pdfRequests.set(url, request);
-  return request;
+  const buffer = await shared;
+  return buffer.slice(0);
 }

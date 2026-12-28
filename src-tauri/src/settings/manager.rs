@@ -7,7 +7,7 @@ use std::sync::{Arc, RwLock};
 
 use paperflow_adapters::{LlmConfig, normalize_base_url};
 
-use crate::credentials::{CredentialStore, set_private_permissions};
+use crate::credentials::{CredentialStore, backup_corrupt_file, write_private_atomic};
 
 use super::SETTINGS_SCHEMA_VERSION;
 use super::migration::{RawSettings, migrate_raw};
@@ -17,10 +17,14 @@ use super::types::{
     LlmSettingsView,
 };
 
+struct SettingsState {
+    settings: LlmSettings,
+    credentials: CredentialStore,
+}
+
 pub struct SettingsManager {
     settings_path: PathBuf,
-    credentials: RwLock<CredentialStore>,
-    settings: RwLock<LlmSettings>,
+    state: RwLock<SettingsState>,
     active: Arc<RwLock<LlmConfig>>,
 }
 
@@ -42,10 +46,11 @@ impl SettingsManager {
                     (settings, should_persist)
                 }
                 Err(error) => {
+                    backup_corrupt_file(&settings_path);
                     tracing::warn!(
                         path = %settings_path.display(),
                         %error,
-                        "invalid settings file; using defaults"
+                        "invalid settings file; backed up and using defaults"
                     );
                     (LlmSettings::default(), false)
                 }
@@ -93,8 +98,10 @@ impl SettingsManager {
 
         Self {
             settings_path,
-            credentials: RwLock::new(credentials),
-            settings: RwLock::new(settings),
+            state: RwLock::new(SettingsState {
+                settings,
+                credentials,
+            }),
             active,
         }
     }
@@ -103,45 +110,48 @@ impl SettingsManager {
         self.active.clone()
     }
 
+    #[cfg(test)]
     pub fn current(&self) -> LlmSettings {
-        self.settings
+        self.state
             .read()
-            .map(|settings| settings.clone())
+            .map(|state| state.settings.clone())
             .unwrap_or_default()
     }
 
     pub fn current_view(&self) -> LlmSettingsView {
-        let settings = self.current();
-        let credentials = self.credentials.read().unwrap_or_else(|e| e.into_inner());
-        view(&settings, &credentials)
+        let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+        view(&state.settings, &state.credentials)
     }
 
     /// Whether academic sources bypass the system proxy.
     pub fn academic_direct(&self) -> bool {
-        self.settings
+        self.state
             .read()
-            .map(|settings| settings.academic_direct)
+            .map(|state| state.settings.academic_direct)
             .unwrap_or(false)
     }
 
     /// Persist the network mode. Callers also update the live HTTP clients.
     pub fn set_academic_direct(&self, direct: bool) -> Result<(), String> {
-        let mut settings = self.current();
-        settings.academic_direct = direct;
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+        let mut next_settings = state.settings.clone();
+        next_settings.academic_direct = direct;
 
-        persist_settings(&self.settings_path, &settings)?;
-
-        if let Ok(mut current) = self.settings.write() {
-            *current = settings;
-        }
+        persist_settings(&self.settings_path, &next_settings)?;
+        state.settings = next_settings;
 
         Ok(())
     }
 
     /// Validate, persist credentials and settings, then publish the new state.
+    ///
+    /// Mutations are staged on clones under a single write lock so a disk
+    /// failure never leaves in-memory state torn and concurrent saves cannot
+    /// overwrite each other.
     pub fn save(&self, input: &LlmSettingsInput) -> Result<LlmSettingsView, String> {
-        let academic_direct = self.academic_direct();
-        let settings = LlmSettings {
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+
+        let next_settings = LlmSettings {
             schema_version: SETTINGS_SCHEMA_VERSION,
             providers: input
                 .providers
@@ -156,56 +166,56 @@ impl SettingsManager {
                 })
                 .collect(),
             active_id: input.active_id.clone(),
-            academic_direct,
+            academic_direct: state.settings.academic_direct,
         };
 
-        let settings = normalize_settings(settings, NormalizeMode::Save)?;
-        let provider_ids: HashSet<String> = settings
+        let next_settings = normalize_settings(next_settings, NormalizeMode::Save)?;
+        let provider_ids: HashSet<String> = next_settings
             .providers
             .iter()
             .map(|provider| provider.id.clone())
             .collect();
 
-        {
-            let mut credentials = self.credentials.write().unwrap_or_else(|e| e.into_inner());
+        let mut next_credentials = state.credentials.clone();
+        for provider in &input.providers {
+            let id = provider.id.trim();
 
-            for provider in &input.providers {
-                let id = provider.id.trim();
-
-                if provider.clear_api_key {
-                    credentials.remove(id);
-                } else if let Some(key) = provider.api_key.as_deref()
-                    && !key.trim().is_empty()
-                {
-                    credentials.set(id, key.to_string());
-                }
+            if provider.clear_api_key {
+                next_credentials.remove(id);
+            } else if let Some(key) = provider.api_key.as_deref()
+                && !key.trim().is_empty()
+            {
+                next_credentials.set(id, key.to_string());
             }
+        }
+        next_credentials.retain(&provider_ids);
 
-            credentials.retain(&provider_ids);
-            credentials.persist()?;
+        next_credentials.persist()?;
+
+        if let Err(error) = persist_settings(&self.settings_path, &next_settings) {
+            // Best-effort rollback so on-disk credentials match on-disk settings.
+            if let Err(rollback_error) = state.credentials.persist() {
+                tracing::error!(
+                    %rollback_error,
+                    "failed to roll back credentials after settings write error"
+                );
+            }
+            return Err(error);
         }
 
-        persist_settings(&self.settings_path, &settings)?;
+        let next_active = next_settings.active_config(&next_credentials);
+        state.settings = next_settings;
+        state.credentials = next_credentials;
 
-        if let Ok(mut current) = self.settings.write() {
-            *current = settings.clone();
-        }
+        let mut active = self.active.write().unwrap_or_else(|e| e.into_inner());
+        *active = next_active;
 
-        let active = {
-            let credentials = self.credentials.read().unwrap_or_else(|e| e.into_inner());
-            settings.active_config(&credentials)
-        };
-
-        if let Ok(mut current) = self.active.write() {
-            *current = active;
-        }
-
-        let credentials = self.credentials.read().unwrap_or_else(|e| e.into_inner());
-        Ok(view(&settings, &credentials))
+        Ok(view(&state.settings, &state.credentials))
     }
 
     /// Resolve a form/probe input into a runtime config, using the saved key
-    /// when the incoming key is blank.
+    /// only when the incoming key is blank and `base_url` matches the persisted
+    /// provider's normalized `base_url`.
     pub fn resolve_probe(&self, input: &LlmProbeInput) -> Result<LlmConfig, String> {
         let base_url = normalize_base_url(&input.base_url)?;
         let model = input.model.trim().to_string();
@@ -213,21 +223,51 @@ impl SettingsManager {
             return Err("请填写模型名".into());
         }
 
-        let api_key = input
+        let explicit_key = input
             .api_key
             .as_deref()
             .map(str::trim)
             .filter(|key| !key.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                input.provider_id.as_deref().and_then(|id| {
-                    self.credentials
-                        .read()
-                        .ok()
-                        .and_then(|credentials| credentials.get(id))
-                })
-            })
-            .unwrap_or_default();
+            .map(str::to_string);
+
+        let api_key = match explicit_key {
+            Some(key) => key,
+            None => {
+                let provider_id = input
+                    .provider_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty());
+
+                match provider_id {
+                    Some(id) => {
+                        let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+                        match state.credentials.get(id) {
+                            Some(saved_key) => {
+                                let saved_url_matches = state
+                                    .settings
+                                    .providers
+                                    .iter()
+                                    .find(|provider| provider.id == id)
+                                    .and_then(|provider| normalize_base_url(&provider.base_url).ok())
+                                    .is_some_and(|saved_url| saved_url == base_url);
+
+                                if !saved_url_matches {
+                                    return Err(
+                                        "Base URL 已变更，为避免将已保存的 API Key 发送到新地址，请重新填写 API Key 或先保存配置"
+                                            .into(),
+                                    );
+                                }
+
+                                saved_key
+                            }
+                            None => String::new(),
+                        }
+                    }
+                    None => String::new(),
+                }
+            }
+        };
 
         Ok(LlmConfig {
             api_key,
@@ -261,20 +301,7 @@ fn view(settings: &LlmSettings, credentials: &CredentialStore) -> LlmSettingsVie
 }
 
 fn persist_settings(path: &Path, settings: &LlmSettings) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
-    }
-
-    let raw = serde_json::to_string_pretty(settings).map_err(|e| format!("序列化配置失败: {e}"))?;
-
-    let temp = path.with_extension("json.tmp");
-    fs::write(&temp, raw).map_err(|e| format!("写入配置失败: {e}"))?;
-    set_private_permissions(&temp)?;
-
-    #[cfg(windows)]
-    if path.exists() {
-        fs::remove_file(path).map_err(|e| format!("替换配置失败: {e}"))?;
-    }
-
-    fs::rename(&temp, path).map_err(|e| format!("保存配置失败: {e}"))
+    let raw =
+        serde_json::to_string_pretty(settings).map_err(|e| format!("序列化配置失败: {e}"))?;
+    write_private_atomic(path, raw.as_bytes())
 }

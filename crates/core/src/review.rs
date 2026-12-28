@@ -236,12 +236,25 @@ pub struct FinalizeRequest {
     pub context: String,
     #[serde(default)]
     pub reviews: Vec<PersonaReview>,
+    /// Whether the panel is judging from abstract only or full text.
+    /// Defaults to `Abstract` when omitted so confidence capping stays safe.
+    #[serde(default)]
+    pub review_context: Option<ReviewContext>,
 }
 
 impl FinalizeRequest {
-    /// Build the isolated per-persona request. The returned request contains
-    /// only this persona's own review, never another persona's opinion.
+    /// Build the isolated per-persona request. Each persona sees its own
+    /// initial review plus deduplicated initial reviews from peers, never
+    /// another persona's final opinion.
     pub fn opinion_request(&self, persona: PersonaId) -> OpinionRequest {
+        let mut seen_peers = std::collections::HashSet::new();
+        let panel_reviews = self
+            .reviews
+            .iter()
+            .filter(|review| review.persona != persona && seen_peers.insert(review.persona))
+            .cloned()
+            .collect();
+
         OpinionRequest {
             paper: self.paper.clone(),
             persona,
@@ -253,12 +266,7 @@ impl FinalizeRequest {
                 .iter()
                 .find(|review| review.persona == persona)
                 .cloned(),
-            panel_reviews: self
-                .reviews
-                .iter()
-                .filter(|review| review.persona != persona)
-                .cloned()
-                .collect(),
+            panel_reviews,
         }
     }
 }
@@ -328,6 +336,7 @@ mod tests {
             transcript: vec![],
             context: "abstract".into(),
             reviews: vec![review.clone()],
+            review_context: None,
         };
 
         let rigor = request.opinion_request(PersonaId::Rigor);

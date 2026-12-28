@@ -2,16 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   browseFeed,
+  cancelRequest,
   getLlmSettings,
   health,
   isTauri,
+  nextRequestId,
   searchPapers,
   summarizePaperStream,
 } from './api/ipc';
 import ReviewView from './components/ReviewView';
 import ReaderView from './components/ReaderView';
 import SettingsPanel from './components/SettingsPanel';
-import type { LlmSettingsView, Paper, Summary } from './types';
+import { ipcErrorMessage } from './lib/ipcError';
+import type { LlmSettingsView, Paper, Source, Summary } from './types';
 
 type Conn = 'checking' | 'ok' | 'error';
 type View = 'feed' | 'search';
@@ -128,10 +131,31 @@ export default function App() {
   const [feedError, setFeedError] = useState<string | null>(null);
 
   const feedRequestId = useRef(0);
+  const feedSourceRef = useRef<Source | null>(null);
+  const searchRequestId = useRef(0);
   const summaryRequestId = useRef(0);
+  const summaryTaskIdRef = useRef<string | null>(null);
   const feedLoadingRef = useRef(false);
   const feedSentinelRef = useRef<HTMLDivElement | null>(null);
   const lastFeedKey = useRef('');
+
+  const cancelSummaryTask = useCallback(() => {
+    summaryRequestId.current += 1;
+    if (summaryTaskIdRef.current) {
+      void cancelRequest(summaryTaskIdRef.current);
+      summaryTaskIdRef.current = null;
+    }
+    setSummaryBusy(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (summaryTaskIdRef.current) {
+        void cancelRequest(summaryTaskIdRef.current);
+        summaryTaskIdRef.current = null;
+      }
+    };
+  }, []);
 
   // 启动时确认 IPC 链路
   useEffect(() => {
@@ -170,6 +194,9 @@ export default function App() {
   const fetchFeedPage = useCallback(
     async (channelInterests: string[], offset: number, replace: boolean) => {
       if (channelInterests.length === 0) {
+        feedLoadingRef.current = false;
+        feedSourceRef.current = null;
+        setFeedLoading(false);
         setFeedPapers([]);
         setFeedOffset(0);
         setFeedHasMore(false);
@@ -180,14 +207,23 @@ export default function App() {
       if (!replace && feedLoadingRef.current) return;
 
       const requestId = ++feedRequestId.current;
+      if (replace) {
+        feedSourceRef.current = null;
+      }
       feedLoadingRef.current = true;
       setFeedLoading(true);
       setFeedError(null);
 
       try {
-        const page = await browseFeed(channelInterests, offset, FEED_PAGE_SIZE);
+        const page = await browseFeed(
+          channelInterests,
+          offset,
+          FEED_PAGE_SIZE,
+          replace ? null : feedSourceRef.current,
+        );
         if (requestId !== feedRequestId.current) return;
 
+        feedSourceRef.current = page.source ?? feedSourceRef.current;
         setFeedPapers((current) =>
           mergeUniquePapers(replace ? [] : current, page.papers),
         );
@@ -195,7 +231,7 @@ export default function App() {
         setFeedHasMore(page.has_more);
       } catch (e: unknown) {
         if (requestId !== feedRequestId.current) return;
-        setFeedError(String(e));
+        setFeedError(ipcErrorMessage(e));
         if (replace) {
           setFeedPapers([]);
           setFeedOffset(0);
@@ -221,6 +257,8 @@ export default function App() {
     lastFeedKey.current = feedKey;
 
     feedRequestId.current += 1;
+    feedSourceRef.current = null;
+    cancelSummaryTask();
     setFeedPapers([]);
     setFeedOffset(0);
     setFeedHasMore(true);
@@ -234,7 +272,7 @@ export default function App() {
     setReviewPaper(null);
 
     void fetchFeedPage(activeInterests, 0, true);
-  }, [view, feedKey, activeInterests, fetchFeedPage]);
+  }, [view, feedKey, activeInterests, fetchFeedPage, cancelSummaryTask]);
 
   const loadMore = useCallback(() => {
     if (view !== 'feed' || feedLoading || !feedHasMore) return;
@@ -293,6 +331,8 @@ export default function App() {
   const runSearch = useCallback(async () => {
     const q = query.trim();
     if (!q || searchBusy) return;
+    const reqId = ++searchRequestId.current;
+    cancelSummaryTask();
     setSearchBusy(true);
     setError(null);
     setSelected(null);
@@ -304,39 +344,57 @@ export default function App() {
     setEffectiveQuery(null);
     try {
       const response = await searchPapers(q, 10);
+      if (reqId !== searchRequestId.current) return;
       setPapers(response.papers);
       setEffectiveQuery(response.query);
     } catch (e: unknown) {
-      setError(String(e));
+      if (reqId !== searchRequestId.current) return;
+      setError(ipcErrorMessage(e));
       setPapers([]);
     } finally {
-      setSearchBusy(false);
+      if (reqId === searchRequestId.current) setSearchBusy(false);
     }
-  }, [query, searchBusy]);
+  }, [query, searchBusy, cancelSummaryTask]);
 
-  const open = useCallback(async (paper: Paper) => {
-    const requestId = ++summaryRequestId.current;
-    setSelected(paper);
-    setSummary(null);
-    setSummaryStream('');
-    setSummaryBusy(true);
-    setSummaryError(null);
-    setReaderOpen(false);
-    setReviewPaper(null);
+  const open = useCallback(
+    async (paper: Paper) => {
+      cancelSummaryTask();
+      const requestId = ++summaryRequestId.current;
+      const taskId = nextRequestId('summary');
+      summaryTaskIdRef.current = taskId;
 
-    try {
-      const result = await summarizePaperStream(paper, (delta) => {
+      setSelected(paper);
+      setSummary(null);
+      setSummaryStream('');
+      setSummaryBusy(true);
+      setSummaryError(null);
+      setReaderOpen(false);
+      setReviewPaper(null);
+
+      try {
+        const result = await summarizePaperStream(
+          paper,
+          (delta) => {
+            if (requestId === summaryRequestId.current) {
+              setSummaryStream((current) => current + delta);
+            }
+          },
+          taskId,
+        );
+        if (requestId === summaryRequestId.current) setSummary(result);
+      } catch (e: unknown) {
         if (requestId === summaryRequestId.current) {
-          setSummaryStream((current) => current + delta);
+          setSummaryError(ipcErrorMessage(e));
         }
-      });
-      if (requestId === summaryRequestId.current) setSummary(result);
-    } catch (e: unknown) {
-      if (requestId === summaryRequestId.current) setSummaryError(String(e));
-    } finally {
-      if (requestId === summaryRequestId.current) setSummaryBusy(false);
-    }
-  }, []);
+      } finally {
+        if (summaryTaskIdRef.current === taskId) {
+          summaryTaskIdRef.current = null;
+        }
+        if (requestId === summaryRequestId.current) setSummaryBusy(false);
+      }
+    },
+    [cancelSummaryTask],
+  );
 
   const renderCard = (paper: Paper) => (
     <button
@@ -377,7 +435,10 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between gap-3 border-b border-border bg-bg-raised px-4 py-2.5 [-webkit-app-region:drag]">
+      <header
+        data-tauri-drag-region
+        className="flex items-center justify-between gap-3 border-b border-border bg-bg-raised px-4 py-2.5 [-webkit-app-region:drag]"
+      >
         <span className="font-semibold tracking-[0.2px]">PaperFlow</span>
         <div className="flex items-center gap-3 [-webkit-app-region:no-drag]">
           <span
@@ -531,7 +592,9 @@ export default function App() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void runSearch();
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    void runSearch();
+                  }
                 }}
                 placeholder="搜索论文…（例如：diffusion models）"
                 spellCheck={false}

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  cancelRequest,
   downloadPdf,
   finalizeOpinions,
+  nextRequestId,
   personaChatStream,
   reviewPaper,
 } from '../api/ipc';
@@ -240,8 +242,41 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
 
   const reviewRequestId = useRef(0);
   const chatRequestId = useRef(0);
+  const finalizeRequestId = useRef(0);
+  const fullTextRequestId = useRef(0);
+  const activeTasksRef = useRef(new Set<string>());
+  const mountedRef = useRef(true);
   const startedRef = useRef(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  const trackTask = useCallback((prefix: string): string => {
+    const id = nextRequestId(prefix);
+    activeTasksRef.current.add(id);
+    return id;
+  }, []);
+
+  const releaseTask = useCallback((id: string) => {
+    activeTasksRef.current.delete(id);
+  }, []);
+
+  const cancelAllTasks = useCallback(() => {
+    for (const id of activeTasksRef.current) {
+      void cancelRequest(id);
+    }
+    activeTasksRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reviewRequestId.current += 1;
+      chatRequestId.current += 1;
+      finalizeRequestId.current += 1;
+      fullTextRequestId.current += 1;
+      cancelAllTasks();
+    };
+  }, [cancelAllTasks]);
 
   const contextText = useMemo(
     () => (fullText ?? paper.abstract_text).trim(),
@@ -258,8 +293,16 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
 
   const runReview = useCallback(
     async (fullTextValue?: string) => {
+      cancelAllTasks();
       const requestId = ++reviewRequestId.current;
+      chatRequestId.current += 1;
+      finalizeRequestId.current += 1;
+      const taskId = trackTask('review');
+
       setReviewBusy(true);
+      setChatBusy(false);
+      setFinalizing(false);
+      setActivePersona(null);
       setReviewError(null);
       setBatch(null);
       setFinalizeError(null);
@@ -268,22 +311,28 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
       setPersonaErrors({});
 
       try {
-        const result = await reviewPaper({
-          paper,
-          context: fullTextValue ?? null,
-        });
-        if (requestId !== reviewRequestId.current) return;
+        const result = await reviewPaper(
+          {
+            paper,
+            context: fullTextValue ?? null,
+          },
+          taskId,
+        );
+        if (!mountedRef.current || requestId !== reviewRequestId.current) return;
         setReview(result);
         setContext(result.context);
       } catch (error: unknown) {
-        if (requestId === reviewRequestId.current) {
+        if (mountedRef.current && requestId === reviewRequestId.current) {
           setReviewError(ipcErrorMessage(error));
         }
       } finally {
-        if (requestId === reviewRequestId.current) setReviewBusy(false);
+        releaseTask(taskId);
+        if (mountedRef.current && requestId === reviewRequestId.current) {
+          setReviewBusy(false);
+        }
       }
     },
-    [paper],
+    [paper, cancelAllTasks, trackTask, releaseTask],
   );
 
   useEffect(() => {
@@ -305,8 +354,11 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
   }, [turns, streaming, activePersona]);
 
   const loadFullText = useCallback(async () => {
-    if (!paper.pdf_url || fullTextBusy) return;
+    if (!paper.pdf_url || fullTextBusy || reviewBusy || chatBusy || finalizing) {
+      return;
+    }
 
+    const requestId = ++fullTextRequestId.current;
     setFullTextBusy(true);
     setFullTextError(null);
     setFullTextProgress(null);
@@ -314,24 +366,36 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
 
     try {
       const buffer = await downloadPdf(paper.pdf_url);
+      if (!mountedRef.current || requestId !== fullTextRequestId.current) return;
+
       loadingTask = pdfjs.getDocument({
-        data: new Uint8Array(buffer),
+        data: new Uint8Array(buffer.slice(0)),
         ...PDF_DOCUMENT_OPTIONS,
       });
       const doc = await loadingTask.promise;
+      if (!mountedRef.current || requestId !== fullTextRequestId.current) return;
+
       const text = await extractFullText(doc, (done, total) => {
-        setFullTextProgress({ done, total });
+        if (mountedRef.current && requestId === fullTextRequestId.current) {
+          setFullTextProgress({ done, total });
+        }
       });
+      if (!mountedRef.current || requestId !== fullTextRequestId.current) return;
+
       setFullText(text);
       await runReview(text);
     } catch (error: unknown) {
-      setFullTextError(ipcErrorMessage(error));
+      if (mountedRef.current && requestId === fullTextRequestId.current) {
+        setFullTextError(ipcErrorMessage(error));
+      }
     } finally {
-      await loadingTask?.destroy();
-      setFullTextBusy(false);
-      setFullTextProgress(null);
+      await loadingTask?.destroy().catch(() => {});
+      if (mountedRef.current && requestId === fullTextRequestId.current) {
+        setFullTextBusy(false);
+        setFullTextProgress(null);
+      }
     }
-  }, [paper.pdf_url, fullTextBusy, runReview]);
+  }, [paper.pdf_url, fullTextBusy, reviewBusy, chatBusy, finalizing, runReview]);
 
   const runRound = useCallback(
     async (question: string, baseTranscript: MagiTurn[]) => {
@@ -341,13 +405,15 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
       setPersonaErrors({});
 
       const requestId = ++chatRequestId.current;
+      finalizeRequestId.current += 1;
       let transcript = baseTranscript;
 
       for (const persona of PERSONAS) {
-        if (requestId !== chatRequestId.current) return;
+        if (!mountedRef.current || requestId !== chatRequestId.current) return;
 
         setActivePersona(persona);
         setStreaming((current) => ({ ...current, [persona]: '' }));
+        const taskId = trackTask(`magi-${persona}`);
 
         try {
           const answer = await personaChatStream(
@@ -363,15 +429,18 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
               panel_reviews: panelReviews,
             },
             (delta) => {
-              if (requestId !== chatRequestId.current) return;
+              if (!mountedRef.current || requestId !== chatRequestId.current) {
+                return;
+              }
               setStreaming((current) => ({
                 ...current,
                 [persona]: current[persona] + delta,
               }));
             },
+            taskId,
           );
 
-          if (requestId !== chatRequestId.current) return;
+          if (!mountedRef.current || requestId !== chatRequestId.current) return;
           transcript = [
             ...transcript,
             { persona, content: answer.answer },
@@ -379,21 +448,23 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
           setTurns(transcript);
           setStreaming((current) => ({ ...current, [persona]: '' }));
         } catch (error: unknown) {
-          if (requestId !== chatRequestId.current) return;
+          if (!mountedRef.current || requestId !== chatRequestId.current) return;
           setPersonaErrors((current) => ({
             ...current,
             [persona]: ipcErrorMessage(error),
           }));
           setStreaming((current) => ({ ...current, [persona]: '' }));
+        } finally {
+          releaseTask(taskId);
         }
       }
 
-      if (requestId === chatRequestId.current) {
+      if (mountedRef.current && requestId === chatRequestId.current) {
         setActivePersona(null);
         setChatBusy(false);
       }
     },
-    [paper, contextText, panelReviews],
+    [paper, contextText, panelReviews, trackTask, releaseTask],
   );
 
   const send = useCallback(() => {
@@ -420,8 +491,12 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
   }, [chatBusy, turns, runRound]);
 
   const finalize = useCallback(async () => {
-    if (finalizing || chatBusy || turns.length === 0 || !contextText) return;
+    if (finalizing || chatBusy || reviewBusy || turns.length === 0 || !contextText) {
+      return;
+    }
 
+    const requestId = ++finalizeRequestId.current;
+    const taskId = trackTask('finalize');
     setFinalizing(true);
     setFinalizeError(null);
 
@@ -429,26 +504,40 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
       const lastQuestion =
         [...turns].reverse().find((turn) => turn.persona === null)?.content ??
         '请基于以上讨论给出你对这篇论文的最终判断。';
-      const result = await finalizeOpinions({
-        paper,
-        question: lastQuestion,
-        transcript: turns,
-        context: contextText,
-        reviews: panelReviews,
-      });
+      const result = await finalizeOpinions(
+        {
+          paper,
+          question: lastQuestion,
+          transcript: turns,
+          context: contextText,
+          reviews: panelReviews,
+          review_context: fullText ? 'full_text' : 'abstract',
+        },
+        taskId,
+      );
+      if (!mountedRef.current || requestId !== finalizeRequestId.current) return;
       setBatch(result);
     } catch (error: unknown) {
-      setFinalizeError(ipcErrorMessage(error));
+      if (mountedRef.current && requestId === finalizeRequestId.current) {
+        setFinalizeError(ipcErrorMessage(error));
+      }
     } finally {
-      setFinalizing(false);
+      releaseTask(taskId);
+      if (mountedRef.current && requestId === finalizeRequestId.current) {
+        setFinalizing(false);
+      }
     }
   }, [
     finalizing,
     chatBusy,
+    reviewBusy,
     turns,
     contextText,
     panelReviews,
     paper,
+    fullText,
+    trackTask,
+    releaseTask,
   ]);
 
   const verdict = batch?.verdict ?? review?.verdict ?? null;
@@ -561,7 +650,7 @@ export default function ReviewView({ paper, onClose }: ReviewViewProps) {
             <button
               className="ml-auto border border-term-grid px-2 py-0.5 text-[9.5px] tracking-[0.14em] text-term-dim hover:border-term-cyan hover:text-term-cyan disabled:opacity-40"
               onClick={() => void loadFullText()}
-              disabled={fullTextBusy}
+              disabled={fullTextBusy || reviewBusy || chatBusy || finalizing}
             >
               {fullTextBusy
                 ? `EXTRACTING ${fullTextProgress ? `${fullTextProgress.done}/${fullTextProgress.total}` : ''}`

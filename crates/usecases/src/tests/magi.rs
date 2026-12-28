@@ -1,6 +1,6 @@
 use paperflow_core::{
     Error, FinalizeRequest, MagiTurn, OpinionOutcome, PersonaChatRequest, PersonaId, PersonaReview,
-    ReviewVerdict, Source, Stance,
+    ReviewContext, ReviewVerdict, Source, Stance,
 };
 
 use super::support::{FakeLlm, FakeSearch, app, app_with_llm, paper};
@@ -134,6 +134,7 @@ async fn finalizes_three_opinions() {
             }],
             context: "abstract text".into(),
             reviews: vec![],
+            review_context: Some(ReviewContext::Abstract),
         })
         .await
         .expect("finalize should succeed");
@@ -145,6 +146,14 @@ async fn finalizes_three_opinions() {
             stance: Stance::Support
         }
     );
+    for outcome in &batch.outcomes {
+        if let OpinionOutcome::Ok { opinion } = outcome {
+            assert!(
+                opinion.confidence <= crate::MAGI_ABSTRACT_CONFIDENCE_CAP,
+                "abstract-only final opinions must respect the confidence cap"
+            );
+        }
+    }
     assert_eq!(app.llm.opinion_calls(), 3);
 }
 
@@ -168,6 +177,7 @@ async fn each_persona_only_sees_its_own_review() {
         transcript: vec![],
         context: "abstract text".into(),
         reviews: reviews.clone(),
+        review_context: Some(ReviewContext::FullText),
     })
     .await
     .expect("finalize should succeed");
@@ -206,6 +216,7 @@ async fn a_failed_opinion_is_explicit_and_incomplete() {
             transcript: vec![],
             context: "abstract text".into(),
             reviews: vec![],
+            review_context: None,
         })
         .await
         .expect("finalize should return partial outcomes");

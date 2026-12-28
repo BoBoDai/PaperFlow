@@ -50,13 +50,26 @@ export default function PdfPane({
   useEffect(() => {
     let cancelled = false;
     let textLayer: InstanceType<typeof pdfjs.TextLayer> | null = null;
+    let loadedPage: Awaited<ReturnType<PDFDocumentProxy['getPage']>> | null =
+      null;
 
     setRendering(true);
     setRenderError(null);
 
     void (async () => {
       try {
+        const previousTask = renderTaskRef.current;
+        if (previousTask) {
+          previousTask.cancel();
+          await previousTask.promise.catch(() => {});
+          if (renderTaskRef.current === previousTask) {
+            renderTaskRef.current = null;
+          }
+        }
+        if (cancelled) return;
+
         const pdfPage = await doc.getPage(page);
+        loadedPage = pdfPage;
         if (cancelled) return;
 
         const viewport = pdfPage.getViewport({ scale });
@@ -73,7 +86,6 @@ export default function PdfPane({
         const context = canvas.getContext('2d');
         if (!context) throw new Error('无法创建 PDF 画布');
 
-        renderTaskRef.current?.cancel();
         const renderTask = pdfPage.render({
           canvas,
           canvasContext: context,
@@ -99,6 +111,7 @@ export default function PdfPane({
           viewport,
         });
         await textLayer.render();
+        if (cancelled) return;
 
         onPageText(
           page,
@@ -121,6 +134,7 @@ export default function PdfPane({
       cancelled = true;
       renderTaskRef.current?.cancel();
       textLayer?.cancel();
+      loadedPage?.cleanup();
     };
   }, [doc, page, scale, onPageText]);
 

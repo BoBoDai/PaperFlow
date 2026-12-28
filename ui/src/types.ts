@@ -41,6 +41,7 @@ export interface SearchResponse {
 export interface FeedPage {
   papers: Paper[];
   has_more: boolean;
+  source?: Source | null;
 }
 
 export type ProviderProfileId = 'deepseek' | 'openai' | 'minimax' | 'custom';
@@ -53,6 +54,7 @@ export interface LlmCompat {
   max_tokens_field?: MaxTokensField | null;
   thinking_mode?: ThinkingMode | null;
   thinking_format?: ThinkingFormat | null;
+  send_temperature?: boolean | null;
 }
 
 export interface EffectiveCapabilities {
@@ -60,6 +62,7 @@ export interface EffectiveCapabilities {
   max_tokens_field: MaxTokensField;
   thinking_mode: ThinkingMode;
   thinking_format: ThinkingFormat;
+  send_temperature: boolean;
 }
 
 /** 对应 `paperflow_adapters::ProviderProfileInfo` */
@@ -291,4 +294,5 @@ export interface FinalizeRequest {
   transcript: MagiTurn[];
   context: string;
   reviews: PersonaReview[];
+  review_context?: ReviewContext | null;
 }

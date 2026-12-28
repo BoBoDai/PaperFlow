@@ -79,12 +79,14 @@ impl ProviderProfileId {
                 max_tokens_field: MaxTokensField::MaxTokens,
                 thinking_mode: ThinkingMode::Default,
                 thinking_format: ThinkingFormat::Thinking,
+                send_temperature: true,
             },
             Self::OpenAi => EffectiveCapabilities {
                 json_mode: true,
                 max_tokens_field: MaxTokensField::MaxCompletionTokens,
                 thinking_mode: ThinkingMode::Default,
                 thinking_format: ThinkingFormat::Thinking,
+                send_temperature: true,
             },
             Self::MiniMax => EffectiveCapabilities {
                 json_mode: false,
@@ -95,12 +97,14 @@ impl ProviderProfileId {
                 // and rejects `disabled`, while M2.x works with the default.
                 thinking_mode: ThinkingMode::Default,
                 thinking_format: ThinkingFormat::Thinking,
+                send_temperature: true,
             },
             Self::Custom => EffectiveCapabilities {
                 json_mode: true,
                 max_tokens_field: MaxTokensField::MaxTokens,
                 thinking_mode: ThinkingMode::Default,
                 thinking_format: ThinkingFormat::Thinking,
+                send_temperature: true,
             },
         }
     }
@@ -173,6 +177,7 @@ pub struct EffectiveCapabilities {
     pub max_tokens_field: MaxTokensField,
     pub thinking_mode: ThinkingMode,
     pub thinking_format: ThinkingFormat,
+    pub send_temperature: bool,
 }
 
 /// Per-provider compatibility overrides. `None` means inherit the profile.
@@ -186,6 +191,8 @@ pub struct LlmCompat {
     pub thinking_mode: Option<ThinkingMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_format: Option<ThinkingFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_temperature: Option<bool>,
 }
 
 impl EffectiveCapabilities {
@@ -195,6 +202,7 @@ impl EffectiveCapabilities {
             max_tokens_field: compat.max_tokens_field.unwrap_or(self.max_tokens_field),
             thinking_mode: compat.thinking_mode.unwrap_or(self.thinking_mode),
             thinking_format: compat.thinking_format.unwrap_or(self.thinking_format),
+            send_temperature: compat.send_temperature.unwrap_or(self.send_temperature),
         }
     }
 }

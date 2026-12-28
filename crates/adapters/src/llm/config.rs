@@ -1,6 +1,10 @@
 //! Runtime LLM configuration and URL validation.
 
+use std::net::IpAddr;
+
 use serde::{Deserialize, Serialize};
+
+use crate::pdf::is_public_ip;
 
 use super::profiles::{EffectiveCapabilities, LlmCompat, ProviderProfileId};
 
@@ -42,8 +46,36 @@ impl Default for LlmConfig {
 }
 
 impl LlmConfig {
+    /// True when the provider has a valid endpoint and model, plus either an
+    /// API key or a local/LAN endpoint (e.g. Ollama / LM Studio / vLLM) that
+    /// does not require authentication.
     pub fn is_configured(&self) -> bool {
-        !self.api_key.trim().is_empty()
+        if normalize_base_url(&self.base_url).is_err() || self.model.trim().is_empty() {
+            return false;
+        }
+        self.has_usable_auth()
+    }
+
+    pub fn has_usable_auth(&self) -> bool {
+        !self.api_key.trim().is_empty() || self.allows_anonymous_access()
+    }
+
+    /// True for loopback and private LAN hosts where local OpenAI-compatible
+    /// servers typically accept requests without a Bearer token.
+    pub fn allows_anonymous_access(&self) -> bool {
+        let Some(host) = base_url_host(&self.base_url) else {
+            return false;
+        };
+        let host = host.trim_matches(['[', ']']).trim_end_matches('.');
+        if host == "localhost"
+            || host.ends_with(".localhost")
+            || host.ends_with(".local")
+            || host.ends_with(".internal")
+            || host.ends_with(".home.arpa")
+        {
+            return true;
+        }
+        host.parse::<IpAddr>().is_ok_and(|ip| !is_public_ip(ip))
     }
 
     pub fn capabilities(&self) -> EffectiveCapabilities {
