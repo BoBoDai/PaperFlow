@@ -26,6 +26,11 @@ use super::prompts::{
 use super::streaming::{AnswerStream, StreamChunk, Utf8StreamDecoder, next_sse_event};
 use super::{LlmProvider, ReviewProvider};
 
+use crate::search::read_bounded_text;
+
+const MAX_LLM_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_LLM_ERROR_BODY_BYTES: usize = 64 * 1024;
+
 pub struct OpenAiCompatibleClient {
     http: reqwest::Client,
     config: Arc<RwLock<LlmConfig>>,
@@ -83,15 +88,21 @@ impl OpenAiCompatibleClient {
         if !response.status().is_success() {
             let status = response.status();
             let headers = response.headers().clone();
-            let body = response.text().await.unwrap_or_default();
+            let body = read_bounded_text(
+                response,
+                MAX_LLM_ERROR_BODY_BYTES,
+                "failed to read LLM error response",
+            )
+            .await
+            .unwrap_or_default();
             return Err(Error::Llm(
                 map_http_error(status, &headers, &body).to_string(),
             ));
         }
 
-        let body = response.text().await.map_err(|e| {
-            Error::Llm(transport_error("failed to read LLM response", e).to_string())
-        })?;
+        let body = read_bounded_text(response, MAX_LLM_RESPONSE_BYTES, "failed to read LLM response")
+            .await
+            .map_err(|e| Error::Llm(e.to_string()))?;
 
         parse_chat_content(&body)
     }
@@ -121,7 +132,13 @@ impl OpenAiCompatibleClient {
         if !response.status().is_success() {
             let status = response.status();
             let headers = response.headers().clone();
-            let body = response.text().await.unwrap_or_default();
+            let body = read_bounded_text(
+                response,
+                MAX_LLM_ERROR_BODY_BYTES,
+                "failed to read model list error",
+            )
+            .await
+            .unwrap_or_default();
             let mut error = map_http_error(status, &headers, &body);
             if status == reqwest::StatusCode::NOT_FOUND {
                 error.message =
@@ -131,10 +148,9 @@ impl OpenAiCompatibleClient {
             return Err(error);
         }
 
-        let body = response
-            .text()
+        let body = read_bounded_text(response, MAX_LLM_RESPONSE_BYTES, "failed to read model list")
             .await
-            .map_err(|e| transport_error("failed to read model list", e))?;
+            .map_err(|e| LlmEndpointError::invalid_response(e.to_string()))?;
 
         let models = parse_models_response(&body)?;
         Ok(LlmModelList { models, request_id })
@@ -176,16 +192,25 @@ impl OpenAiCompatibleClient {
         if !response.status().is_success() {
             let status = response.status();
             let headers = response.headers().clone();
-            let body = response.text().await.unwrap_or_default();
+            let body = read_bounded_text(
+                response,
+                MAX_LLM_ERROR_BODY_BYTES,
+                "failed to read connection test error",
+            )
+            .await
+            .unwrap_or_default();
             return Err(map_http_error(status, &headers, &body));
         }
 
         // Validate that the HTTP 200 payload is an actual chat completion JSON
         // (and not a proxy HTML page or JSON error envelope).
-        let response_body = response
-            .text()
-            .await
-            .map_err(|e| transport_error("failed to read connection test response", e))?;
+        let response_body = read_bounded_text(
+            response,
+            MAX_LLM_RESPONSE_BYTES,
+            "failed to read connection test response",
+        )
+        .await
+        .map_err(|e| LlmEndpointError::invalid_response(e.to_string()))?;
         let parsed: serde_json::Value = serde_json::from_str(&response_body).map_err(|_| {
             LlmEndpointError::invalid_response("端点返回了非 JSON 响应，请检查 Base URL")
         })?;
@@ -251,7 +276,13 @@ impl OpenAiCompatibleClient {
         if !response.status().is_success() {
             let status = response.status();
             let headers = response.headers().clone();
-            let body = response.text().await.unwrap_or_default();
+            let body = read_bounded_text(
+                response,
+                MAX_LLM_ERROR_BODY_BYTES,
+                "failed to read LLM stream error",
+            )
+            .await
+            .unwrap_or_default();
             return Err(Error::Llm(
                 map_http_error(status, &headers, &body).to_string(),
             ));
@@ -263,11 +294,19 @@ impl OpenAiCompatibleClient {
         let mut full_body = String::new();
         let mut answer_stream = AnswerStream::default();
         let mut saw_event = false;
+        let mut total_bytes = 0usize;
 
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| {
                 Error::Llm(transport_error("failed to read LLM stream", e).to_string())
             })?;
+            total_bytes = total_bytes.saturating_add(chunk.len());
+            if total_bytes > MAX_LLM_RESPONSE_BYTES {
+                return Err(Error::Llm(format!(
+                    "LLM stream exceeds {} MiB limit",
+                    MAX_LLM_RESPONSE_BYTES / (1024 * 1024)
+                )));
+            }
             let text = decoder.push(&chunk);
             if !saw_event {
                 full_body.push_str(&text);

@@ -211,12 +211,28 @@ pub fn parse_works(json: &str) -> Result<Vec<Paper>> {
     let response: WorksResponse = serde_json::from_str(json)
         .map_err(|e| Error::Parse(format!("invalid OpenAlex response: {e}")))?;
 
-    let mut papers = Vec::with_capacity(response.results.len());
+    let total = response.results.len();
+    let mut papers = Vec::with_capacity(total);
+    let mut first_error: Option<String> = None;
+
     for work in response.results {
         match work_to_paper(work) {
             Ok(paper) => papers.push(paper),
-            Err(reason) => tracing::warn!(reason, "skipping unusable OpenAlex work"),
+            Err(reason) => {
+                tracing::warn!(reason, "skipping unusable OpenAlex work");
+                if first_error.is_none() {
+                    first_error = Some(reason);
+                }
+            }
         }
+    }
+
+    // Never mask a total schema mismatch as an empty page.
+    if total > 0 && papers.is_empty() {
+        return Err(Error::Parse(format!(
+            "all {total} OpenAlex works failed to parse: {}",
+            first_error.unwrap_or_default()
+        )));
     }
 
     Ok(papers)

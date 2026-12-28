@@ -159,6 +159,30 @@ async fn concurrent_cache_writes_do_not_corrupt_or_leave_part_files() {
 }
 
 #[tokio::test]
+async fn cache_evicts_oldest_entries_when_quota_is_exceeded() {
+    let dir = std::env::temp_dir().join(format!("paperflow-pdf-lru-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut fetcher = PdfFetcher::new(dir.clone()).expect("client should build");
+    fetcher.max_cache_bytes = 200;
+
+    let first = dir.join("old.pdf");
+    let second = dir.join("mid.pdf");
+    let third = dir.join("new.pdf");
+
+    fetcher.write_cache(&first, &[b'a'; 120]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    fetcher.write_cache(&second, &[b'b'; 120]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    fetcher.write_cache(&third, &[b'c'; 120]).await.unwrap();
+
+    assert!(!first.exists(), "oldest cached PDF should be evicted");
+    assert!(third.exists(), "newest cached PDF must be kept");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 #[ignore = "downloads a real PDF from arXiv"]
 async fn downloads_a_real_arxiv_pdf() {
     let dir = std::env::temp_dir().join(format!("paperflow-pdf-test-{}", std::process::id()));

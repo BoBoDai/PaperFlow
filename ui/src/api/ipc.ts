@@ -9,15 +9,11 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
   ConnectionTestResult,
   FeedPage,
-  FinalizeRequest,
   LlmModelList,
   LlmProbeInput,
   LlmSettingsInput,
   LlmSettingsView,
-  OpinionBatch,
   Paper,
-  PersonaAnswer,
-  PersonaChatRequest,
   ProviderProfileInfo,
   QaRequest,
   QaResponse,
@@ -71,10 +67,6 @@ export async function browseFeed(
   return invoke<FeedPage>('browse_feed', { interests, offset, limit, source });
 }
 
-export async function summarizePaper(paper: Paper): Promise<Summary> {
-  return invoke<Summary>('summarize_paper', { paper });
-}
-
 export async function summarizePaperStream(
   paper: Paper,
   onDelta: (delta: string) => void,
@@ -121,10 +113,6 @@ export async function testLlmConnection(
   return invoke<ConnectionTestResult>('test_llm_connection', { input });
 }
 
-export async function askPaper(request: QaRequest): Promise<QaResponse> {
-  return invoke<QaResponse>('ask_paper', { request });
-}
-
 export async function askPaperStream(
   request: QaRequest,
   onDelta: (delta: string) => void,
@@ -138,12 +126,6 @@ export async function askPaperStream(
     onEvent: channel,
     requestId: requestId ?? null,
   });
-}
-
-export async function translateText(
-  request: TranslateRequest,
-): Promise<Translation> {
-  return invoke<Translation>('translate_text', { request });
 }
 
 export async function translateTextStream(
@@ -166,31 +148,6 @@ export async function reviewPaper(
   requestId?: string,
 ): Promise<ReviewResult> {
   return invoke<ReviewResult>('review_paper', {
-    request,
-    requestId: requestId ?? null,
-  });
-}
-
-export async function personaChatStream(
-  request: PersonaChatRequest,
-  onDelta: (delta: string) => void,
-  requestId?: string,
-): Promise<PersonaAnswer> {
-  const channel = new Channel<string>();
-  channel.onmessage = onDelta;
-
-  return invoke<PersonaAnswer>('persona_chat_stream', {
-    request,
-    onEvent: channel,
-    requestId: requestId ?? null,
-  });
-}
-
-export async function finalizeOpinions(
-  request: FinalizeRequest,
-  requestId?: string,
-): Promise<OpinionBatch> {
-  return invoke<OpinionBatch>('finalize_opinions', {
     request,
     requestId: requestId ?? null,
   });

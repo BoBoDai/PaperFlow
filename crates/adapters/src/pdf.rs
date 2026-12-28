@@ -19,6 +19,7 @@ use reqwest::{StatusCode, Url};
 use crate::search::describe_error;
 
 pub const MAX_PDF_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_PDF_CACHE_BYTES: u64 = 500 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 const PDF_HEADER_SCAN_BYTES: usize = 1024;
 
@@ -70,6 +71,7 @@ pub struct PdfFetcher {
     http: reqwest::Client,
     cache_dir: PathBuf,
     max_bytes: usize,
+    max_cache_bytes: u64,
 }
 
 impl PdfFetcher {
@@ -91,6 +93,7 @@ impl PdfFetcher {
             http,
             cache_dir,
             max_bytes: MAX_PDF_BYTES,
+            max_cache_bytes: MAX_PDF_CACHE_BYTES,
         })
     }
 
@@ -169,9 +172,9 @@ impl PdfFetcher {
             }
             bytes.extend_from_slice(&chunk);
 
-            // Fail fast once we have enough leading bytes to verify the `%PDF-`
-            // magic header, instead of downloading up to 32 MiB of HTML.
-            if !header_checked && bytes.len() >= PDF_HEADER_SCAN_BYTES {
+            // Fail fast once we have enough leading bytes to cover all 1024
+            // possible `%PDF-` start offsets (needs 1024 + 4 bytes).
+            if !header_checked && bytes.len() >= PDF_HEADER_SCAN_BYTES + 4 {
                 if !looks_like_pdf(&bytes) {
                     return Err(not_pdf_error());
                 }
@@ -212,6 +215,53 @@ impl PdfFetcher {
         if let Err(error) = tokio::fs::rename(&temp, path).await {
             let _ = tokio::fs::remove_file(&temp).await;
             return Err(Error::Storage(format!("保存 PDF 缓存失败: {error}")));
+        }
+
+        if let Err(error) = self.evict_cache_if_needed(path).await {
+            tracing::warn!(%error, "failed to prune PDF cache");
+        }
+
+        Ok(())
+    }
+
+    async fn evict_cache_if_needed(&self, keep: &Path) -> io::Result<()> {
+        let mut entries = Vec::new();
+        let mut total: u64 = 0;
+
+        let mut dir = tokio::fs::read_dir(&self.cache_dir).await?;
+        while let Some(entry) = dir.next_entry().await? {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("pdf") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata().await else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let size = meta.len();
+            let modified = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            total = total.saturating_add(size);
+            entries.push((path, size, modified));
+        }
+
+        if total <= self.max_cache_bytes {
+            return Ok(());
+        }
+
+        // Evict oldest cached PDFs first while keeping the newly written entry.
+        entries.sort_by_key(|(_, _, modified)| *modified);
+        for (path, size, _) in entries {
+            if total <= self.max_cache_bytes {
+                break;
+            }
+            if path == keep {
+                continue;
+            }
+            if tokio::fs::remove_file(&path).await.is_ok() {
+                total = total.saturating_sub(size);
+            }
         }
 
         Ok(())

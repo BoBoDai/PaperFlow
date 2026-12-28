@@ -233,8 +233,15 @@ pub(crate) fn parse_summary_text(content: &str, model: &str) -> Result<Summary> 
 }
 
 fn strip_label<'a>(line: &'a str, labels: &[&str]) -> Option<&'a str> {
+    // Allow common Markdown heading/bold/bullet wrappers such as
+    // `### 详细分析：` or `**一句话：**`.
+    let cleaned = line.trim_start_matches(|c: char| {
+        matches!(c, '#' | '*' | '_' | '-' | '•') || c.is_whitespace()
+    });
+
     labels.iter().find_map(|label| {
-        let rest = line.strip_prefix(label)?.trim_start();
+        let rest = cleaned.strip_prefix(label)?;
+        let rest = rest.trim_start_matches(['*', '_']).trim_start();
 
         // Only treat the label as a section header when it stands alone or is
         // followed by a colon. Content lines may also start with these words.
@@ -242,7 +249,11 @@ fn strip_label<'a>(line: &'a str, labels: &[&str]) -> Option<&'a str> {
             return None;
         }
 
-        Some(rest.trim_start_matches([':', '：']).trim())
+        Some(
+            rest.trim_start_matches([':', '：'])
+                .trim_start_matches(['*', '_'])
+                .trim(),
+        )
     })
 }
 

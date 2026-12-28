@@ -128,7 +128,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::search_papers,
             commands::browse_feed,
-            commands::summarize_paper,
             commands::summarize_paper_stream,
             commands::health,
             commands::get_llm_settings,
@@ -137,13 +136,9 @@ pub fn run() {
             commands::fetch_llm_models,
             commands::test_llm_connection,
             commands::set_academic_direct,
-            commands::ask_paper,
             commands::ask_paper_stream,
-            commands::translate_text,
             commands::translate_text_stream,
             commands::review_paper,
-            commands::persona_chat_stream,
-            commands::finalize_opinions,
             commands::download_pdf,
             commands::cancel_request,
         ])

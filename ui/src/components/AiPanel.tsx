@@ -8,9 +8,13 @@ import {
 } from '../api/ipc';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type { Paper, QaScope, QaTurn, Summary, Translation } from '../types';
+import ReviewTab from './ReviewTab';
+
+export type AiPanelTab = 'chat' | 'summary' | 'review';
 
 interface AiPanelProps {
   paper: Paper;
+  initialTab?: AiPanelTab;
   summary: Summary | null;
   summaryStream: string;
   summaryBusy: boolean;
@@ -18,6 +22,7 @@ interface AiPanelProps {
   onRetrySummary: () => void;
   currentPage: number;
   pdfReady: boolean;
+  pdfFailed: boolean;
   selectionText: string;
   onClearSelection: () => void;
   getPageText: (page: number) => Promise<string>;
@@ -25,8 +30,6 @@ interface AiPanelProps {
     onProgress: (done: number, total: number) => void,
   ) => Promise<string>;
 }
-
-type Tab = 'chat' | 'summary';
 
 interface ChatMessage {
   id: string;
@@ -54,6 +57,7 @@ function messageId(): string {
 
 export default function AiPanel({
   paper,
+  initialTab = 'chat',
   summary,
   summaryStream,
   summaryBusy,
@@ -61,12 +65,13 @@ export default function AiPanel({
   onRetrySummary,
   currentPage,
   pdfReady,
+  pdfFailed,
   selectionText,
   onClearSelection,
   getPageText,
   getFullText,
 }: AiPanelProps) {
-  const [tab, setTab] = useState<Tab>('chat');
+  const [tab, setTab] = useState<AiPanelTab>(initialTab);
   const [scope, setScope] = useState<'current_page' | 'full_paper'>(
     'current_page',
   );
@@ -115,7 +120,53 @@ export default function AiPanel({
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [messages]);
 
-  const send = async (raw: string, mode: 'typed' | 'selection') => {
+  const stopActiveStream = () => {
+    if (busy) {
+      requestIdRef.current += 1;
+      if (activeAskTaskRef.current) {
+        void cancelRequest(activeAskTaskRef.current);
+        activeAskTaskRef.current = null;
+      }
+      setBusy(false);
+      setExtracting(null);
+      setMessages((current) =>
+        current.map((message) =>
+          message.streaming
+            ? {
+                ...message,
+                content: message.content || '已停止生成',
+                streaming: false,
+              }
+            : message,
+        ),
+      );
+    }
+    if (translationBusy) {
+      translateRequestIdRef.current += 1;
+      if (activeTranslateTaskRef.current) {
+        void cancelRequest(activeTranslateTaskRef.current);
+        activeTranslateTaskRef.current = null;
+      }
+      setTranslationBusy(false);
+      setMessages((current) =>
+        current.map((message) =>
+          message.streaming
+            ? {
+                ...message,
+                content: message.content || '已停止翻译',
+                streaming: false,
+              }
+            : message,
+        ),
+      );
+    }
+  };
+
+  const send = async (
+    raw: string,
+    mode: 'typed' | 'selection',
+    overrideScope?: 'current_page' | 'full_paper',
+  ) => {
     if (busy || translationBusy) return;
 
     const question =
@@ -124,6 +175,7 @@ export default function AiPanel({
         : raw.trim();
     if (!question) return;
 
+    const effectiveScope = overrideScope ?? scope;
     const requestId = ++requestIdRef.current;
     const history: QaTurn[] = messages
       .filter(
@@ -140,7 +192,7 @@ export default function AiPanel({
 
     if (mode === 'selection') {
       qaScope = 'selection';
-    } else if (scope === 'current_page') {
+    } else if (effectiveScope === 'current_page') {
       qaScope = 'current_page';
     } else {
       qaScope = 'full_paper';
@@ -177,7 +229,7 @@ export default function AiPanel({
 
       if (mode === 'selection') {
         context = selectionText;
-      } else if (scope === 'current_page') {
+      } else if (effectiveScope === 'current_page') {
         context = await getPageText(currentPage);
       } else {
         context = await getFullText((done, total) =>
@@ -370,6 +422,16 @@ export default function AiPanel({
     }
   };
 
+  const handleReviewFollowUp = (question: string) => {
+    setTab('chat');
+    setScope('full_paper');
+    if (pdfReady && !busy && !translationBusy) {
+      void send(question, 'typed', 'full_paper');
+    } else {
+      setDraft(question);
+    }
+  };
+
   return (
     <aside className="flex min-h-0 flex-1 flex-col bg-bg-raised">
       <div className="flex border-b border-border">
@@ -393,9 +455,29 @@ export default function AiPanel({
         >
           分析
         </button>
+        <button
+          className={`flex-1 border-b-2 px-3 py-2.5 text-[13px] ${
+            tab === 'review'
+              ? 'border-accent text-fg'
+              : 'border-transparent text-fg-dim'
+          }`}
+          onClick={() => setTab('review')}
+        >
+          审稿
+        </button>
       </div>
 
-      {tab === 'summary' ? (
+      <ReviewTab
+        paper={paper}
+        active={tab === 'review'}
+        autoStart={initialTab === 'review'}
+        pdfReady={pdfReady}
+        pdfFailed={pdfFailed}
+        getFullText={getFullText}
+        onFollowUp={handleReviewFollowUp}
+      />
+
+      {tab === 'summary' && (
         <div className="flex-1 overflow-y-auto px-4 py-3.5">
           {summaryBusy && !summaryStream && (
             <p className="px-4 py-6 text-[13px] text-fg-dim">分析中…</p>
@@ -441,7 +523,9 @@ export default function AiPanel({
             </p>
           )}
         </div>
-      ) : (
+      )}
+
+      {tab === 'chat' && (
         <>
           <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3.5">
             <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
@@ -461,11 +545,21 @@ export default function AiPanel({
                   全文
                 </button>
               </div>
-              <span className="text-xs text-fg-dim">
-                {scope === 'current_page'
-                  ? `第 ${currentPage} 页`
-                  : '全文（超长时截断）'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-fg-dim">
+                  {scope === 'current_page'
+                    ? `第 ${currentPage} 页`
+                    : '全文（超长时截断）'}
+                </span>
+                {messages.length > 0 && !busy && !translationBusy && (
+                  <button
+                    className="rounded border border-border px-1.5 py-0.5 text-[11px] text-fg-dim hover:border-accent hover:text-accent"
+                    onClick={() => setMessages([])}
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-col gap-2.5">
@@ -547,11 +641,21 @@ export default function AiPanel({
                         字符）
                       </div>
                     )}
-                    {message.model && (
-                      <div className="mt-1.5 text-[11px] text-fg-dim">
-                        模型 {message.model}
-                      </div>
-                    )}
+                    {message.role === 'assistant' &&
+                      !message.streaming &&
+                      !message.error && (
+                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-fg-dim">
+                          <span>
+                            {message.model ? `模型 ${message.model}` : ''}
+                          </span>
+                          <button
+                            className="rounded border border-border px-1.5 py-0.5 text-[10px] text-fg-dim hover:border-accent hover:text-accent"
+                            onClick={() => void copyTranslation(message)}
+                          >
+                            {copiedId === message.id ? '已复制' : '复制'}
+                          </button>
+                        </div>
+                      )}
                   </div>
                 ),
               )}
@@ -621,13 +725,22 @@ export default function AiPanel({
               <span className="text-xs text-fg-dim">
                 内容会发送到当前模型服务商
               </span>
-              <button
-                className="rounded-md border border-accent bg-accent px-4 py-[7px] text-[12.5px] text-white disabled:opacity-45"
-                disabled={!pdfReady || busy || translationBusy || !draft.trim()}
-                onClick={() => void send(draft, 'typed')}
-              >
-                {busy ? '回答中…' : '发送'}
-              </button>
+              {busy || translationBusy ? (
+                <button
+                  className="rounded-md border border-danger px-4 py-[7px] text-[12.5px] text-danger hover:bg-[rgba(255,122,122,0.12)]"
+                  onClick={stopActiveStream}
+                >
+                  停止
+                </button>
+              ) : (
+                <button
+                  className="rounded-md border border-accent bg-accent px-4 py-[7px] text-[12.5px] text-white disabled:opacity-45"
+                  disabled={!pdfReady || !draft.trim()}
+                  onClick={() => void send(draft, 'typed')}
+                >
+                  发送
+                </button>
+              )}
             </div>
           </div>
         </>

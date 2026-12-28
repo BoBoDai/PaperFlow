@@ -476,6 +476,28 @@ fn parse_keywords_accepts_fenced_json_and_strips_think() {
 }
 
 #[test]
+fn parse_summary_handles_markdown_decorated_section_headings() {
+    let content = "\
+**一句话：** 提出了一种更高效的注意力机制。
+
+### 详细分析：
+方法降低了二次复杂度，在长序列上优势明显。
+
+- **关键要点：**
+- 线性复杂度
+- 显存占用减半
+";
+
+    let summary = parse_summary_text(content, "test-model").expect("summary should parse");
+    assert_eq!(summary.short, "提出了一种更高效的注意力机制。");
+    assert_eq!(
+        summary.detailed,
+        "方法降低了二次复杂度，在长序列上优势明显。"
+    );
+    assert_eq!(summary.key_points, vec!["线性复杂度", "显存占用减半"]);
+}
+
+#[test]
 fn parses_persona_review_and_strips_fence() {
     let content = r#"```json
 {"stance":"oppose","confidence":82,"summary":"评估不足","strengths":["问题重要","方法简洁"],"concerns":["样本太小"],"riskiest_claim":"可泛化","would_change_mind":"更大规模基准"}

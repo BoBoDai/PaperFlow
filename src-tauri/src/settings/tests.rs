@@ -365,16 +365,52 @@ fn resolve_probe_blocks_saved_key_reuse_when_base_url_changes() {
 
     // Same normalized URL (trailing slash + padded provider_id) reuses saved key.
     let same_url = manager
-        .resolve_probe(&LlmProbeInput {
-            provider_id: Some(" deepseek ".into()),
-            base_url: "https://api.deepseek.com/".into(),
-            model: "deepseek-chat".into(),
-            provider: ProviderProfileId::DeepSeek,
-            compat: LlmCompat::default(),
-            api_key: None,
-        })
+        .resolve_probe(
+            &LlmProbeInput {
+                provider_id: Some(" deepseek ".into()),
+                base_url: "https://api.deepseek.com/".into(),
+                model: "deepseek-chat".into(),
+                provider: ProviderProfileId::DeepSeek,
+                compat: LlmCompat::default(),
+                api_key: None,
+            },
+            true,
+        )
         .expect("matching base_url should reuse saved key");
     assert_eq!(same_url.api_key, "sk-secret-prod");
+
+    // Model discovery (`require_model = false`) succeeds even with blank model.
+    let model_discovery = manager
+        .resolve_probe(
+            &LlmProbeInput {
+                provider_id: None,
+                base_url: "http://localhost:11434/v1".into(),
+                model: String::new(),
+                provider: ProviderProfileId::Custom,
+                compat: LlmCompat::default(),
+                api_key: None,
+            },
+            false,
+        )
+        .expect("model discovery must allow empty model name");
+    assert!(model_discovery.model.is_empty());
+
+    // Connection test (`require_model = true`) still requires a non-empty model.
+    assert!(
+        manager
+            .resolve_probe(
+                &LlmProbeInput {
+                    provider_id: None,
+                    base_url: "http://localhost:11434/v1".into(),
+                    model: String::new(),
+                    provider: ProviderProfileId::Custom,
+                    compat: LlmCompat::default(),
+                    api_key: None,
+                },
+                true,
+            )
+            .is_err()
+    );
 
     // Host change, scheme downgrade, port change, and path change must all be rejected.
     for altered_url in [
@@ -384,14 +420,17 @@ fn resolve_probe_blocks_saved_key_reuse_when_base_url_changes() {
         "https://api.deepseek.com/other",
     ] {
         let err = manager
-            .resolve_probe(&LlmProbeInput {
-                provider_id: Some("deepseek".into()),
-                base_url: altered_url.into(),
-                model: "deepseek-chat".into(),
-                provider: ProviderProfileId::DeepSeek,
-                compat: LlmCompat::default(),
-                api_key: None,
-            })
+            .resolve_probe(
+                &LlmProbeInput {
+                    provider_id: Some("deepseek".into()),
+                    base_url: altered_url.into(),
+                    model: "deepseek-chat".into(),
+                    provider: ProviderProfileId::DeepSeek,
+                    compat: LlmCompat::default(),
+                    api_key: None,
+                },
+                true,
+            )
             .expect_err("changed base_url must not reuse saved key");
         assert!(
             !err.contains("sk-secret-prod"),
@@ -401,27 +440,33 @@ fn resolve_probe_blocks_saved_key_reuse_when_base_url_changes() {
 
     // Explicit new API key is allowed for a different URL without touching saved key.
     let explicit = manager
-        .resolve_probe(&LlmProbeInput {
-            provider_id: Some("deepseek".into()),
-            base_url: "https://new-gateway.example/v1".into(),
-            model: "custom-model".into(),
-            provider: ProviderProfileId::Custom,
-            compat: LlmCompat::default(),
-            api_key: Some("sk-explicit-new".into()),
-        })
+        .resolve_probe(
+            &LlmProbeInput {
+                provider_id: Some("deepseek".into()),
+                base_url: "https://new-gateway.example/v1".into(),
+                model: "custom-model".into(),
+                provider: ProviderProfileId::Custom,
+                compat: LlmCompat::default(),
+                api_key: Some("sk-explicit-new".into()),
+            },
+            true,
+        )
         .expect("explicit api_key should be accepted for a new base_url");
     assert_eq!(explicit.api_key, "sk-explicit-new");
 
     // Unbound probe with no key returns empty api_key without borrowing saved keys.
     let unbound = manager
-        .resolve_probe(&LlmProbeInput {
-            provider_id: None,
-            base_url: "https://attacker.example/v1".into(),
-            model: "custom-model".into(),
-            provider: ProviderProfileId::Custom,
-            compat: LlmCompat::default(),
-            api_key: None,
-        })
+        .resolve_probe(
+            &LlmProbeInput {
+                provider_id: None,
+                base_url: "https://attacker.example/v1".into(),
+                model: "custom-model".into(),
+                provider: ProviderProfileId::Custom,
+                compat: LlmCompat::default(),
+                api_key: None,
+            },
+            true,
+        )
         .expect("unbound probe should resolve with empty key");
     assert!(unbound.api_key.is_empty());
 

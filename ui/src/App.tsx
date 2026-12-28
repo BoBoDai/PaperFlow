@@ -10,7 +10,7 @@ import {
   searchPapers,
   summarizePaperStream,
 } from './api/ipc';
-import ReviewView from './components/ReviewView';
+import type { AiPanelTab } from './components/AiPanel';
 import ReaderView from './components/ReaderView';
 import SettingsPanel from './components/SettingsPanel';
 import { ipcErrorMessage } from './lib/ipcError';
@@ -20,6 +20,8 @@ type Conn = 'checking' | 'ok' | 'error';
 type View = 'feed' | 'search';
 
 const FEED_PAGE_SIZE = 12;
+const SEARCH_PAGE_STEP = 15;
+const SEARCH_MAX_LIMIT = 50;
 const MAX_INTERESTS = 8;
 const INTERESTS_KEY = 'paperflow.interests.v1';
 
@@ -67,6 +69,55 @@ function containsCjk(text: string): boolean {
   return /[㐀-䶿一-鿿豈-﫿]/.test(text);
 }
 
+function formatRelativeDate(iso: string): string {
+  const datePart = iso.slice(0, 10);
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return datePart;
+
+  const diffDays = Math.floor((Date.now() - parsed) / 86_400_000);
+  if (diffDays <= 0) return '今天';
+  if (diffDays === 1) return '昨天';
+  if (diffDays <= 14) return `${diffDays} 天前`;
+  return datePart;
+}
+
+function paperPrimaryUrl(paper: Paper): string {
+  if (paper.pdf_url) return paper.pdf_url;
+  if (paper.source === 'arxiv' && paper.id) {
+    return `https://arxiv.org/abs/${paper.id}`;
+  }
+  return '';
+}
+
+function formatBibtex(paper: Paper): string {
+  const year = paper.published.slice(0, 4) || '2026';
+  const firstAuthor = (paper.authors[0] ?? 'paper')
+    .split(/\s+/)
+    .pop()
+    ?.replace(/[^a-zA-Z0-9]/g, '')
+    .toLowerCase() || 'paper';
+  const firstWord = (paper.title.match(/[a-zA-Z0-9]+/)?.[0] ?? 'work').toLowerCase();
+  const citeKey = `${firstAuthor}${year}${firstWord}`;
+  const authors = paper.authors.join(' and ');
+  const entryType = paper.venue ? 'article' : 'misc';
+  const fields: string[] = [
+    `  title = {${paper.title}}`,
+    `  author = {${authors}}`,
+    `  year = {${year}}`,
+  ];
+  if (paper.venue) {
+    fields.push(`  journal = {${paper.venue}}`);
+  }
+  if (paper.source === 'arxiv' && paper.id) {
+    fields.push(`  eprint = {${paper.id}}`, '  archivePrefix = {arXiv}');
+  }
+  const url = paperPrimaryUrl(paper);
+  if (url) {
+    fields.push(`  url = {${url}}`);
+  }
+  return `@${entryType}{${citeKey},\n${fields.join(',\n')}\n}`;
+}
+
 function titleKey(title: string): string {
   return title
     .toLowerCase()
@@ -111,17 +162,22 @@ export default function App() {
   const [selectedInterest, setSelectedInterest] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState<string | null>(null);
   const [effectiveQuery, setEffectiveQuery] = useState<string | null>(null);
+  const [searchLimit, setSearchLimit] = useState(SEARCH_PAGE_STEP);
   const [papers, setPapers] = useState<Paper[]>([]);
   const [selected, setSelected] = useState<Paper | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [copiedAction, setCopiedAction] = useState<'link' | 'bibtex' | null>(
+    null,
+  );
 
   const [searchBusy, setSearchBusy] = useState(false);
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [summaryStream, setSummaryStream] = useState('');
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [readerOpen, setReaderOpen] = useState(false);
-  const [reviewPaper, setReviewPaper] = useState<Paper | null>(null);
+  const [readerInitialTab, setReaderInitialTab] = useState<AiPanelTab>('chat');
   const [error, setError] = useState<string | null>(null);
 
   const [feedPapers, setFeedPapers] = useState<Paper[]>([]);
@@ -129,12 +185,17 @@ export default function App() {
   const [feedHasMore, setFeedHasMore] = useState(true);
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
+  const [feedSource, setFeedSource] = useState<Source | null>(null);
+  const [feedUpdatedAt, setFeedUpdatedAt] = useState<string | null>(null);
 
   const feedRequestId = useRef(0);
   const feedSourceRef = useRef<Source | null>(null);
   const searchRequestId = useRef(0);
   const summaryRequestId = useRef(0);
   const summaryTaskIdRef = useRef<string | null>(null);
+  const summaryCacheRef = useRef(new Map<string, Summary>());
+  const activeModelKeyRef = useRef('');
+  const copyTimerRef = useRef<number | null>(null);
   const feedLoadingRef = useRef(false);
   const feedSentinelRef = useRef<HTMLDivElement | null>(null);
   const lastFeedKey = useRef('');
@@ -153,6 +214,10 @@ export default function App() {
       if (summaryTaskIdRef.current) {
         void cancelRequest(summaryTaskIdRef.current);
         summaryTaskIdRef.current = null;
+      }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
     };
   }, []);
@@ -180,6 +245,9 @@ export default function App() {
           (provider) => provider.id === loaded.active_id,
         );
         setActiveProviderName(active?.name ?? null);
+        activeModelKeyRef.current = active
+          ? `${active.id}:${active.model}`
+          : '';
       })
       .catch(() => {
         // The settings panel retries when opened.
@@ -196,6 +264,8 @@ export default function App() {
       if (channelInterests.length === 0) {
         feedLoadingRef.current = false;
         feedSourceRef.current = null;
+        setFeedSource(null);
+        setFeedUpdatedAt(null);
         setFeedLoading(false);
         setFeedPapers([]);
         setFeedOffset(0);
@@ -209,6 +279,7 @@ export default function App() {
       const requestId = ++feedRequestId.current;
       if (replace) {
         feedSourceRef.current = null;
+        setFeedSource(null);
       }
       feedLoadingRef.current = true;
       setFeedLoading(true);
@@ -223,7 +294,15 @@ export default function App() {
         );
         if (requestId !== feedRequestId.current) return;
 
-        feedSourceRef.current = page.source ?? feedSourceRef.current;
+        const nextSource = page.source ?? feedSourceRef.current;
+        feedSourceRef.current = nextSource;
+        setFeedSource(nextSource);
+        setFeedUpdatedAt(
+          new Date().toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        );
         setFeedPapers((current) =>
           mergeUniquePapers(replace ? [] : current, page.papers),
         );
@@ -269,7 +348,6 @@ export default function App() {
     setSummaryStream('');
     setSummaryError(null);
     setReaderOpen(false);
-    setReviewPaper(null);
 
     void fetchFeedPage(activeInterests, 0, true);
   }, [view, feedKey, activeInterests, fetchFeedPage, cancelSummaryTask]);
@@ -328,48 +406,64 @@ export default function App() {
     [interests, selectedInterest],
   );
 
-  const runSearch = useCallback(async () => {
-    const q = query.trim();
-    if (!q || searchBusy) return;
-    const reqId = ++searchRequestId.current;
-    cancelSummaryTask();
-    setSearchBusy(true);
-    setError(null);
-    setSelected(null);
-    setSummary(null);
-    setSummaryStream('');
-    setSummaryError(null);
-    setReaderOpen(false);
-    setReviewPaper(null);
-    setEffectiveQuery(null);
-    try {
-      const response = await searchPapers(q, 10);
-      if (reqId !== searchRequestId.current) return;
-      setPapers(response.papers);
-      setEffectiveQuery(response.query);
-    } catch (e: unknown) {
-      if (reqId !== searchRequestId.current) return;
-      setError(ipcErrorMessage(e));
-      setPapers([]);
-    } finally {
-      if (reqId === searchRequestId.current) setSearchBusy(false);
-    }
-  }, [query, searchBusy, cancelSummaryTask]);
+  const runSearch = useCallback(
+    async (limit = SEARCH_PAGE_STEP, preserveSelection = false) => {
+      const q = (preserveSelection && submittedQuery ? submittedQuery : query).trim();
+      if (!q || searchBusy) return;
+      const reqId = ++searchRequestId.current;
+      if (!preserveSelection) {
+        cancelSummaryTask();
+        setSelected(null);
+        setSummary(null);
+        setSummaryStream('');
+        setSummaryError(null);
+        setReaderOpen(false);
+      }
+      setSearchBusy(true);
+      setError(null);
+      setSubmittedQuery(q);
+      setSearchLimit(limit);
+      if (!preserveSelection) {
+        setEffectiveQuery(null);
+      }
+      try {
+        const response = await searchPapers(q, limit);
+        if (reqId !== searchRequestId.current) return;
+        setPapers(response.papers);
+        setEffectiveQuery(response.query);
+      } catch (e: unknown) {
+        if (reqId !== searchRequestId.current) return;
+        setError(ipcErrorMessage(e));
+        if (!preserveSelection) setPapers([]);
+      } finally {
+        if (reqId === searchRequestId.current) setSearchBusy(false);
+      }
+    },
+    [query, submittedQuery, searchBusy, cancelSummaryTask],
+  );
 
   const open = useCallback(
-    async (paper: Paper) => {
+    async (paper: Paper, forceRefresh = false) => {
       cancelSummaryTask();
+      setSelected(paper);
+      setReaderOpen(false);
+      setSummaryError(null);
+      setSummaryStream('');
+
+      const cacheKey = `${paper.id}::${activeModelKeyRef.current}`;
+      const cached = !forceRefresh ? summaryCacheRef.current.get(cacheKey) : undefined;
+      if (cached) {
+        setSummary(cached);
+        setSummaryBusy(false);
+        return;
+      }
+
       const requestId = ++summaryRequestId.current;
       const taskId = nextRequestId('summary');
       summaryTaskIdRef.current = taskId;
 
-      setSelected(paper);
       setSummary(null);
-      setSummaryStream('');
       setSummaryBusy(true);
-      setSummaryError(null);
-      setReaderOpen(false);
-      setReviewPaper(null);
 
       try {
         const result = await summarizePaperStream(
@@ -381,7 +475,10 @@ export default function App() {
           },
           taskId,
         );
-        if (requestId === summaryRequestId.current) setSummary(result);
+        if (requestId === summaryRequestId.current) {
+          summaryCacheRef.current.set(cacheKey, result);
+          setSummary(result);
+        }
       } catch (e: unknown) {
         if (requestId === summaryRequestId.current) {
           setSummaryError(ipcErrorMessage(e));
@@ -394,6 +491,26 @@ export default function App() {
       }
     },
     [cancelSummaryTask],
+  );
+
+  const copyDetailText = useCallback(
+    async (kind: 'link' | 'bibtex', text: string) => {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        setCopiedAction(kind);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedAction(null);
+        }, 1500);
+      } catch {
+        // Clipboard access may be unavailable; ignore silently.
+      }
+    },
+    [],
   );
 
   const renderCard = (paper: Paper) => (
@@ -411,7 +528,9 @@ export default function App() {
         {paper.authors.slice(0, 3).join(', ')}
         {paper.authors.length > 3 && ' 等'}
         {' · '}
-        {paper.published.slice(0, 10)}
+        <span title={paper.published.slice(0, 10)}>
+          {formatRelativeDate(paper.published)}
+        </span>
         {' · '}
         {paper.source}
       </p>
@@ -433,8 +552,15 @@ export default function App() {
     </button>
   );
 
+  const hasOverlay = settingsOpen || Boolean(readerOpen && selected);
+
   return (
     <div className="flex h-full flex-col">
+      <div
+        className="flex min-h-0 flex-1 flex-col"
+        inert={hasOverlay}
+        aria-hidden={hasOverlay || undefined}
+      >
       <header
         data-tauri-drag-region
         className="flex items-center justify-between gap-3 border-b border-border bg-bg-raised px-4 py-2.5 [-webkit-app-region:drag]"
@@ -616,7 +742,9 @@ export default function App() {
                 <p className="m-0 mt-0.5 text-xs text-fg-dim">
                   {activeInterests.length === 0
                     ? '先在左侧添加兴趣'
-                    : `按最新发表排序 · ${activeInterests.length} 个兴趣`}
+                    : `按最新发表排序 · ${activeInterests.length} 个兴趣${
+                        feedSource ? ` · ${feedSource}` : ''
+                      }${feedUpdatedAt ? ` · 更新于 ${feedUpdatedAt}` : ''}`}
                 </p>
               </div>
               <button
@@ -630,23 +758,25 @@ export default function App() {
           )}
 
           {view === 'search' &&
+            submittedQuery &&
             effectiveQuery &&
-            effectiveQuery !== query.trim() && (
+            effectiveQuery !== submittedQuery && (
               <p className="mx-4 mt-2 text-xs text-fg-dim">
                 已按英文关键词搜索：
                 <strong className="font-medium text-accent">{effectiveQuery}</strong>
               </p>
             )}
           {view === 'search' &&
+            submittedQuery &&
             effectiveQuery &&
-            effectiveQuery === query.trim() &&
+            effectiveQuery === submittedQuery &&
             containsCjk(effectiveQuery) && (
               <p className="mx-4 mt-2 text-xs text-fg-dim">
                 未配置 LLM，已按中文原文检索，结果可能较少。
               </p>
             )}
 
-          {error && (
+          {view === 'search' && error && (
             <div className="mx-4 mb-2 rounded-lg border border-danger px-3.5 py-2.5 text-[13px] text-danger">
               {error}
             </div>
@@ -662,6 +792,24 @@ export default function App() {
                     </p>
                   )}
                   {papers.map(renderCard)}
+                  {papers.length >= searchLimit &&
+                    searchLimit < SEARCH_MAX_LIMIT && (
+                      <button
+                        className="my-2 block w-[calc(100%-16px)] rounded-lg border border-dashed border-border p-2 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+                        onClick={() =>
+                          void runSearch(
+                            Math.min(
+                              SEARCH_MAX_LIMIT,
+                              searchLimit + SEARCH_PAGE_STEP,
+                            ),
+                            true,
+                          )
+                        }
+                        disabled={searchBusy}
+                      >
+                        {searchBusy ? '加载中…' : '加载更多结果'}
+                      </button>
+                    )}
                 </>
               ) : (
                 <>
@@ -753,7 +901,7 @@ export default function App() {
                     <button
                       className="rounded-lg border border-accent bg-accent px-[18px] py-2 text-white disabled:opacity-45"
                       onClick={() => {
-                        setReviewPaper(null);
+                        setReaderInitialTab('chat');
                         setReaderOpen(true);
                       }}
                       disabled={!selected.pdf_url}
@@ -763,11 +911,29 @@ export default function App() {
                     <button
                       className="rounded-lg border border-border px-[18px] py-2 text-fg-dim hover:border-accent hover:text-accent"
                       onClick={() => {
-                        setReaderOpen(false);
-                        setReviewPaper(selected);
+                        setReaderInitialTab('review');
+                        setReaderOpen(true);
                       }}
                     >
-                      圆桌评审
+                      审稿视角
+                    </button>
+                    {paperPrimaryUrl(selected) && (
+                      <button
+                        className="rounded-lg border border-border px-3 py-2 text-xs text-fg-dim hover:border-accent hover:text-accent"
+                        onClick={() =>
+                          void copyDetailText('link', paperPrimaryUrl(selected))
+                        }
+                      >
+                        {copiedAction === 'link' ? '已复制链接' : '复制链接'}
+                      </button>
+                    )}
+                    <button
+                      className="rounded-lg border border-border px-3 py-2 text-xs text-fg-dim hover:border-accent hover:text-accent"
+                      onClick={() =>
+                        void copyDetailText('bibtex', formatBibtex(selected))
+                      }
+                    >
+                      {copiedAction === 'bibtex' ? '已复制 BibTeX' : '复制 BibTeX'}
                     </button>
                   </div>
                   {!selected.pdf_url && (
@@ -783,9 +949,28 @@ export default function App() {
                     {selected.abstract_text}
                   </p>
 
-                  <h4 className="mb-2 mt-5 text-xs font-semibold uppercase tracking-[0.6px] text-fg-dim">
-                    LLM 分析
-                  </h4>
+                  <div className="mb-2 mt-5 flex items-center justify-between gap-2">
+                    <h4 className="m-0 text-xs font-semibold uppercase tracking-[0.6px] text-fg-dim">
+                      LLM 分析
+                    </h4>
+                    {summaryBusy ? (
+                      <button
+                        className="rounded-md border border-danger px-2.5 py-0.5 text-[11px] text-danger hover:bg-[rgba(255,122,122,0.12)]"
+                        onClick={cancelSummaryTask}
+                      >
+                        停止
+                      </button>
+                    ) : (
+                      summary && (
+                        <button
+                          className="rounded-md border border-border px-2.5 py-0.5 text-[11px] text-fg-dim hover:border-accent hover:text-accent"
+                          onClick={() => void open(selected, true)}
+                        >
+                          重新分析
+                        </button>
+                      )
+                    )}
+                  </div>
                   {summaryBusy && !summaryStream && (
                     <p className="px-4 py-6 text-[13px] text-fg-dim">
                       分析中…
@@ -800,12 +985,20 @@ export default function App() {
                   {summaryError && (
                     <div className="my-2 flex items-center justify-between gap-2.5 rounded-lg border border-danger px-3 py-2 text-[12.5px] text-danger">
                       <span>{summaryError}</span>
-                      <button
-                        className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
-                        onClick={() => void open(selected)}
-                      >
-                        重试
-                      </button>
+                      <div className="flex shrink-0 gap-1.5">
+                        <button
+                          className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+                          onClick={() => setSettingsOpen(true)}
+                        >
+                          去设置
+                        </button>
+                        <button
+                          className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+                          onClick={() => void open(selected, true)}
+                        >
+                          重试
+                        </button>
+                      </div>
                     </div>
                   )}
                   {summary && (
@@ -834,6 +1027,7 @@ export default function App() {
           </main>
         </div>
       </div>
+      </div>
 
       <SettingsPanel
         open={settingsOpen}
@@ -843,27 +1037,28 @@ export default function App() {
             (provider) => provider.id === savedSettings.active_id,
           );
           setActiveProviderName(active?.name ?? null);
+          const nextKey = active ? `${active.id}:${active.model}` : '';
+          if (nextKey !== activeModelKeyRef.current) {
+            activeModelKeyRef.current = nextKey;
+            summaryCacheRef.current.clear();
+          }
+          if (selected && summaryError) {
+            void open(selected, true);
+          }
         }}
       />
 
       {readerOpen && selected && (
         <ReaderView
-          key={selected.id}
+          key={`${selected.id}-${readerInitialTab}`}
           paper={selected}
+          initialTab={readerInitialTab}
           summary={summary}
           summaryStream={summaryStream}
           summaryBusy={summaryBusy}
           summaryError={summaryError}
-          onRetrySummary={() => void open(selected)}
+          onRetrySummary={() => void open(selected, true)}
           onClose={() => setReaderOpen(false)}
-        />
-      )}
-
-      {reviewPaper && (
-        <ReviewView
-          key={reviewPaper.id}
-          paper={reviewPaper}
-          onClose={() => setReviewPaper(null)}
         />
       )}
     </div>

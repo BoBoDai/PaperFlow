@@ -59,9 +59,12 @@ crates/core/  ←  crates/adapters/
 | 检索、中文翻译 | `crates/usecases/src/search.rs` | `adapters/src/arxiv.rs`、`openalex.rs`；`usecases/src/tests/search.rs` |
 | 兴趣信息流、分页 | `crates/usecases/src/feed.rs` | `usecases/src/tests/feed.rs` |
 | 问答预算、历史裁剪 | `crates/usecases/src/qa.rs` | `usecases/src/tests/qa.rs` |
+| 选中翻译 | `crates/usecases/src/translate.rs` | `usecases/src/tests/translate.rs` |
+| 审稿视角（三维度） | `crates/usecases/src/review.rs` | `usecases/src/tests/review.rs`、`ReviewTab.tsx` |
 | LLM 服务商 / 兼容性 | `crates/adapters/src/llm/profiles.rs` | `llm/config.rs`、`llm/client.rs`；`llm/tests.rs` |
 | LLM prompt / 输出校验 | `crates/adapters/src/llm/prompts.rs` | `llm/parsing.rs`、`llm/streaming.rs`；`llm/tests.rs` |
-| 设置持久化 / 迁移 | `src-tauri/src/settings/` | `settings/tests.rs`；`credentials.rs` |
+| 设置持久化 / 迁移 / 直连 | `src-tauri/src/settings/` | `settings/tests.rs`、`credentials.rs` |
+| 任务取消 / 日志 | `src-tauri/src/tasks.rs`、`src-tauri/src/lib.rs` | `commands::cancel_request` |
 | PDF 下载 / 缓存 | `crates/adapters/src/pdf.rs` | `pdf/tests.rs`；`commands::download_pdf` |
 | 阅读器 / AI 面板 | `ui/src/components/ReaderView.tsx` | `PdfPane.tsx`、`AiPanel.tsx`、`ui/src/lib/pdfjs.ts` |
 | 新增 IPC 链路 | `.claude/skills/add-ipc-command/SKILL.md` | `commands.rs`、`src-tauri/src/lib.rs`、`ui/src/api/ipc.ts` |
@@ -71,7 +74,7 @@ crates/core/  ←  crates/adapters/
 ## 必须守住的纪律
 
 1. **分层边界。** `core` 不出现 HTTP / 数据库 / GUI / IPC 类型；`usecases` 不出现 `tauri::` 或 `axum::`；IPC command 不写业务逻辑，错误统一转 `String`，不返回空结果假装成功。
-2. **LLM 输出必须结构校验，禁止静默降级。** 失败返回 `Error::InvalidLlmOutput`；摘要按固定纯文本段（`一句话：` / `详细分析：` / `要点：`）解析，模型省略标题时用首行 / 全文兜底并 warning，空输出才报错；关键词翻译严格校验 JSON；问答为非空纯文本。任何 prompt 改动都要 bump 对应 `PROMPT_VERSION`（摘要缓存键是 `(paper_id, model, prompt_version)`）。
+2. **LLM 输出校验纪律。** 机器消费的结构化输出（关键词翻译 JSON、圆桌评审 JSON、终局表态 JSON）必须严格校验，禁止静默降级，失败返回 `Error::InvalidLlmOutput`；面向人阅读的流式摘要按固定纯文本段（`一句话：` / `详细分析：` / `要点：`）解析，模型省略标题时用首行 / 全文兜底并 warning，空输出或未闭合 `<think>` 才报错；问答/翻译为非空纯文本。任何 prompt 改动都要 bump 对应 `PROMPT_VERSION`。
 3. **检索源按 arXiv → OpenAlex 回退。** arXiv 报错才回退；arXiv 为空也查 OpenAlex。两个源都报错必须返回 `Error::Sources`。结果用 `Paper::dedup_key` 按归一化标题跨源去重，`Paper.source` 标明实际来源。
 4. **中文查询优先经 LLM 转英文关键词。** 已配置 LLM 时翻译失败照常报错；未配置时记录 warning 并直接按中文原文检索。`SearchResponse.query` 是实际发送给数据源的查询，前端据此提示。
 5. **LLM 配置运行时可变，key 只写不读。** 多服务商存在 `settings.json`（`providers` + `active_id`），key 单独存 `credentials.json`（0600），绝不写日志或经 IPC 返回。客户端每次请求读共享 `RwLock<LlmConfig>`。MiniMax 默认不发 `response_format` / `thinking`（M3.1 不能禁用 thinking），解析前剥离 `<think>`；高级兼容性可覆盖。

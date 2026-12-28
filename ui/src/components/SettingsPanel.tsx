@@ -924,6 +924,33 @@ export default function SettingsPanel({
                         <option value="enable_thinking">enable_thinking</option>
                       </select>
                     </label>
+
+                    <label className="flex items-center justify-between gap-3 text-xs text-fg-dim">
+                      <span>Temperature 参数</span>
+                      <select
+                        className={`${selectClass} max-w-[280px]`}
+                        value={
+                          selected.compat.send_temperature === undefined ||
+                          selected.compat.send_temperature === null
+                            ? 'auto'
+                            : selected.compat.send_temperature
+                              ? 'on'
+                              : 'off'
+                        }
+                        onChange={(event) =>
+                          updateCompat(
+                            'send_temperature',
+                            event.target.value === 'auto'
+                              ? undefined
+                              : event.target.value === 'on',
+                          )
+                        }
+                      >
+                        <option value="auto">自动（推理模型默认省略）</option>
+                        <option value="on">始终发送</option>
+                        <option value="off">不发送</option>
+                      </select>
+                    </label>
                   </div>
                 </details>
 

@@ -13,11 +13,12 @@ import { ipcErrorMessage } from '../lib/ipcError';
 import { PDF_DOCUMENT_OPTIONS, pdfjs } from '../lib/pdfjs';
 import { extractFullText, extractPage } from '../lib/pdfText';
 import type { Paper, Summary } from '../types';
-import AiPanel from './AiPanel';
+import AiPanel, { type AiPanelTab } from './AiPanel';
 import PdfPane from './PdfPane';
 
 interface ReaderViewProps {
   paper: Paper;
+  initialTab?: AiPanelTab;
   summary: Summary | null;
   summaryStream: string;
   summaryBusy: boolean;
@@ -58,6 +59,7 @@ function persistAiWidth(width: number): void {
 
 export default function ReaderView({
   paper,
+  initialTab = 'chat',
   summary,
   summaryStream,
   summaryBusy,
@@ -295,14 +297,20 @@ export default function ReaderView({
             </p>
           )}
           {status === 'error' && (
-            <div className="m-5 rounded-lg border border-danger px-4 py-3.5 text-[13px] text-danger">
-              <p>{loadError}</p>
-              <button
-                className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
-                onClick={() => setReloadToken((token) => token + 1)}
-              >
-                重试
-              </button>
+            <div className="m-5 rounded-lg border border-border bg-bg-raised px-4 py-3.5 text-[13px] text-fg-dim">
+              <p className={paper.pdf_url ? 'text-danger' : 'text-fg-dim'}>
+                {paper.pdf_url
+                  ? loadError
+                  : '该论文暂无可用的 PDF 链接，可在右侧查看摘要或进行基于摘要的审稿。'}
+              </p>
+              {paper.pdf_url && (
+                <button
+                  className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+                  onClick={() => setReloadToken((token) => token + 1)}
+                >
+                  重试
+                </button>
+              )}
             </div>
           )}
           {doc && (
@@ -345,6 +353,7 @@ export default function ReaderView({
         >
           <AiPanel
             paper={paper}
+            initialTab={initialTab}
             summary={summary}
             summaryStream={summaryStream}
             summaryBusy={summaryBusy}
@@ -352,6 +361,7 @@ export default function ReaderView({
             onRetrySummary={onRetrySummary}
             currentPage={page}
             pdfReady={status === 'ready'}
+            pdfFailed={status === 'error'}
             selectionText={selectionText}
             onClearSelection={clearSelection}
             getPageText={getPageText}

@@ -37,6 +37,8 @@ export default function PdfPane({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const basePageWidthRef = useRef<number | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
 
   const [pageInput, setPageInput] = useState(String(page));
@@ -72,6 +74,8 @@ export default function PdfPane({
         loadedPage = pdfPage;
         if (cancelled) return;
 
+        const baseViewport = pdfPage.getViewport({ scale: 1 });
+        basePageWidthRef.current = baseViewport.width;
         const viewport = pdfPage.getViewport({ scale });
         const canvas = canvasRef.current;
         const layer = textLayerRef.current;
@@ -142,6 +146,58 @@ export default function PdfPane({
     onSelectionChange('');
     window.getSelection()?.removeAllRanges();
   }, [page, scale, onSelectionChange]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey) {
+        if (event.key === '=' || event.key === '+') {
+          event.preventDefault();
+          onScaleChange(clampScale(scale + SCALE_STEP));
+        } else if (event.key === '-') {
+          event.preventDefault();
+          onScaleChange(clampScale(scale - SCALE_STEP));
+        } else if (event.key === '0') {
+          event.preventDefault();
+          onScaleChange(1);
+        }
+        return;
+      }
+
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        if (page > 1) {
+          event.preventDefault();
+          onPageChange(page - 1);
+        }
+      } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+        if (page < numPages) {
+          event.preventDefault();
+          onPageChange(page + 1);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [page, numPages, scale, onPageChange, onScaleChange]);
+
+  const fitWidth = () => {
+    const container = scrollContainerRef.current;
+    const baseWidth = basePageWidthRef.current;
+    if (!container || !baseWidth) return;
+    const available = Math.max(240, container.clientWidth - 32);
+    onScaleChange(clampScale(available / baseWidth));
+  };
 
   const commitPageInput = () => {
     const value = Number(pageInput);
@@ -221,8 +277,16 @@ export default function PdfPane({
           className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
           onClick={() => onScaleChange(clampScale(scale + SCALE_STEP))}
           disabled={scale >= MAX_SCALE}
+          aria-label="放大"
         >
           ＋
+        </button>
+        <button
+          className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+          onClick={fitWidth}
+          title="适应窗口宽度"
+        >
+          适宽
         </button>
       </div>
 
@@ -233,6 +297,7 @@ export default function PdfPane({
       )}
 
       <div
+        ref={scrollContainerRef}
         className="flex flex-1 items-start justify-center overflow-auto bg-[#0b0d12] p-4"
         onMouseUp={handleSelection}
         onKeyUp={handleSelection}

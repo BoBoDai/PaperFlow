@@ -154,6 +154,19 @@ fn handles_null_author_and_prefers_direct_location_pdf_url() {
     assert_eq!(papers[0].pdf_url, "https://repo.example/paper.pdf");
 }
 
+#[test]
+fn parse_works_errors_when_all_non_empty_results_fail_to_parse() {
+    let json = r#"{
+      "results": [
+        {"id": "https://openalex.org/W1", "title": ""},
+        {"id": "https://openalex.org/W2"}
+      ]
+    }"#;
+
+    let err = parse_works(json).expect_err("all-failed results must not mask parse failure");
+    assert!(matches!(err, Error::Parse(_)));
+}
+
 #[tokio::test]
 #[ignore = "hits the live OpenAlex API"]
 async fn live_search_returns_papers() {

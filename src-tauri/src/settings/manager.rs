@@ -216,10 +216,17 @@ impl SettingsManager {
     /// Resolve a form/probe input into a runtime config, using the saved key
     /// only when the incoming key is blank and `base_url` matches the persisted
     /// provider's normalized `base_url`.
-    pub fn resolve_probe(&self, input: &LlmProbeInput) -> Result<LlmConfig, String> {
+    ///
+    /// Pass `require_model = false` for `/models` discovery so users can fetch
+    /// models on a fresh custom provider before selecting a model ID.
+    pub fn resolve_probe(
+        &self,
+        input: &LlmProbeInput,
+        require_model: bool,
+    ) -> Result<LlmConfig, String> {
         let base_url = normalize_base_url(&input.base_url)?;
         let model = input.model.trim().to_string();
-        if model.is_empty() {
+        if require_model && model.is_empty() {
             return Err("请填写模型名".into());
         }
 

@@ -23,20 +23,21 @@ crates/core/  ←  crates/adapters/
 
 `src-tauri/src/lib.rs::run()`：
 
-1. 初始化 `tracing_subscriber`。
-2. `SettingsManager::load(config_dir)` 读取 `settings.json` 和 `credentials.json`，完成旧格式迁移，得到共享的 `Arc<RwLock<LlmConfig>>`。
-3. `PdfFetcher::new(app_cache_dir/pdfs)` 创建下载器。
+1. 初始化 `tracing_subscriber`（同时写入 stderr 与 `{app_log_dir}/paperflow.log`，5 MiB 启动轮转、Unix `0600` 权限，确保桌面端双击启动保留告警与错误日志）。
+2. `SettingsManager::load(config_dir)` 读取 `settings.json` 和 `credentials.json`（损坏文件先私有备份为 `*.corrupt.*` 再回退默认），完成旧格式迁移，得到共享的 `Arc<RwLock<LlmConfig>>`。
+3. 初始化 `ArxivHttpClient` / `OpenAlexHttpClient` 并同步持久化 `academic_direct` 开关；`PdfFetcher::new(app_cache_dir/pdfs)` 创建下载器。
 4. `OpenAiCompatibleClient::new(settings.shared())` 注入同一个 `RwLock`。
-5. `App::new(arxiv, llm, openalex)` 注入三个适配器，连同 `settings`、`pdf` 放进 `AppState`。
-6. `generate_handler!` 注册全部 command。
+5. `App::new(arxiv, llm, openalex)` 包装为 `Arc`，连同 `settings`、`pdf`、`tasks: Arc<TaskRegistry>` 放进 `AppState`。
+6. `generate_handler!` 注册全部 command（含 `cancel_request`）；WebView 启用严格 CSP 并在 `src-tauri/capabilities/default.json` 声明最小权限。
 
 `AppState` 是唯一的跨 IPC 上下文：
 
 ```rust
 pub struct AppState {
-    pub app: App<ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient>,
+    pub app: Arc<App<ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient>>,
     pub settings: SettingsManager,
-    pub pdf: PdfFetcher,
+    pub pdf: Arc<PdfFetcher>,
+    pub tasks: Arc<TaskRegistry>,
 }
 ```
 
@@ -62,13 +63,11 @@ pub struct AppState {
 `ui` → `commands::browse_feed` → `App::browse_feed`（`crates/usecases/src/feed.rs`）。
 
 1. `normalize_interests`：trim、去空、忽略大小写去重、最多 `MAX_FEED_INTERESTS = 8` 个。
-2. 每个兴趣走 `effective_query`（中文会翻译；失败报错）。
+2. 所有中文兴趣经 `effective_query` 并发翻译（`try_join_all`）并二次去重；失败报错。
 3. `limit` clamp 到 `1..=FEED_MAX_LIMIT`；`offset = (offset / limit) * limit`，按页对齐。
-4. arXiv `feed`：
-   - 成功且非空 → `feed_page`。
-   - 成功但为空且 `offset > 0` → 视为到底，返回空页，不再切源。
-   - 成功但为空且 `offset == 0` → 调 OpenAlex；OpenAlex 失败 → `Error::Sources`。
-   - arXiv 报错 → 调 OpenAlex；OpenAlex 也报错 → `Error::Sources`。
+4. `FeedPage.source` 记录本页实际数据源，前端翻页回传 `source` 固定源：
+   - 首页（`source == None`）优先 arXiv；首页为空或报错回退 OpenAlex，两者均失败返回 `Error::Sources`。
+   - 后续页固定沿用首页数据源（OpenAlex 回退流可正常翻第 2+ 页，arXiv 流不中途切源）。
 5. `feed_page`：`has_more = raw.len() >= limit`，在去重**之前**计算；随后 `dedupe`。
 
 兴趣本身是前端偏好，存在 `localStorage` 的 `paperflow.interests.v1`，不写入后端配置。
@@ -90,17 +89,17 @@ pub struct AppState {
 
 `ui` → `ipc.downloadPdf()` → `commands::download_pdf` → `PdfFetcher::fetch`：
 
-- 仅 HTTPS；拒绝 userinfo、单标签主机、localhost / `.local` / `.internal`。
-- DNS 解析后校验公网 IP；重定向每跳重新校验。
-- 流式读取，上限 32 MiB；前 1 KiB 必须含 `%PDF-`。
-- 缓存到 `{app_cache_dir}/pdfs/{fnv1a64(url)}.pdf`，临时文件 + rename。
-- command 返回 `tauri::ipc::Response::new(bytes)`，前端收到 `ArrayBuffer`。
-- 前端 `downloadPdf` 做 in-flight 去重，避免重复请求。
+- 仅 HTTPS；拒绝 userinfo、单标签主机、localhost / `.local` / `.internal` / `.home.arpa`（含末尾点与 IPv6 过渡/保留段）。
+- 自定义 `PublicOnlyResolver` 在建连时校验并绑定公网 IP（抗 DNS Rebinding）；关闭自动重定向，手动逐跳校验最多 5 跳。
+- 流式读取，上限 32 MiB；读满前 1028 字节即快速校验 `%PDF-`。
+- 缓存到 `{app_cache_dir}/pdfs/{fnv1a64(url_without_fragment)}.pdf`，唯一 `.part` 临时文件 + rename，缓存目录按 500 MiB LRU 自动清理旧文件。
+- command 返回 `tauri::ipc::Response::new(bytes)`，前端收到 `ArrayBuffer`；`downloadPdf` 做 in-flight 去重并按调用方返回独立 `slice(0)` 避免 PDF.js Worker detach。
 
 ### 渲染
 
-- `ui/src/lib/pdfjs.ts` 使用 legacy build + `?url` worker；`cmaps`、`standard_fonts` 由 Vite 静态复制。
+- `ui/src/lib/pdfjs.ts` 使用 legacy build + 自定义 `pdf.worker.ts`（与 `main.tsx` 均注入 `Promise.withResolvers` polyfill 兼容 macOS 13.3–14.3 WKWebView）；`cmaps`、`standard_fonts` 由 Vite 静态复制。
 - `ReaderView` 持有 `PDFDocumentProxy`，`PdfPane` 负责 canvas 与文本层，选区通过 `window.getSelection()` 获取。
+- 选中翻译走 `translate_text_stream`（8k 字符预算、流式输出、会话内缓存），由 `AiPanel` 渲染为独立卡片。
 - PDF.js 的 `textLayer` 结构规则保留在 `styles.css`，其余样式用 Tailwind。
 
 ### 问答
@@ -135,31 +134,33 @@ pub struct AppState {
 - `json_mode`：是否发送 `response_format`。
 - `max_tokens_field`：`max_tokens` 或 `max_completion_tokens`。
 - `thinking_mode` / `thinking_format`：`thinking: {type: disabled|adaptive}` 或 `enable_thinking`。
-
-MiniMax 默认 `json_mode = false`、`thinking_mode = Default`（不发 thinking 字段），并在解析前剥离 `<think>`。高级设置可以逐项覆盖。
+- `send_temperature`：是否发送 `temperature`（默认自动对 OpenAI `o1`/`o3`/`o4`/`gpt-5` 推理模型省略，可在高级设置显式覆盖）。
+- 本地回环/私网端点（如 Ollama / LM Studio / vLLM）允许无 API Key 运行；公网端点仍要求填写 Key。
 
 SSE 处理：
 
-- 按 `\n\n` / `\r\n\r\n` 切事件；只处理 `data:` 行；`[DONE]` 结束。
-- 增量先交给 `AnswerStream`，过滤思考块后再回调；跨 chunk 的 `<thi...` 会暂存。
+- 使用增量 `Utf8StreamDecoder` 跨 TCP 分片无损拼接多字节 UTF-8；流式与非流式响应体均设 8 MiB 上限，配置 `connect_timeout(15s)` / `read_timeout(60s)`。
+- 按 `\n\n` / `\r\n\r\n` 切事件（并在 EOF 处理无尾随空行的末条事件）；识别 HTTP 200 SSE `{"error": ...}`；只处理 `data:` 行；`[DONE]` 结束。
+- 增量交给 `AnswerStream` 过滤 `<think>...</think>`（含同 chunk、大小写与末尾部分标签刷新），非流式未闭合 `<think>` 视为无效输出。
 - 若整个响应没有 SSE 事件（部分网关忽略 `stream=true`），回退解析普通 completion。
 - 空最终答案 → `InvalidLlmOutput`。
 
 模型发现 / 连接测试：
 
-- `fetch_models` 请求 `{base_url}/models`，按模型 id 排序返回。
-- `test_connection` 发送最小 chat 请求，返回延迟、模型名、request id。
-- 未填写新 key 时，`resolve_probe` 使用该服务商已保存的 key。
+- `fetch_models` 请求 `{base_url}/models`（不要求先填模型名），按模型 id 排序返回。
+- `test_connection` 发送最小 chat 请求并校验 200 响应体包含合法 `choices`，返回延迟、模型名、request id。
+- 未填写新 key 时，`resolve_probe` 仅在 `base_url` 与已保存服务商的规范化地址完全一致时才复用已保存的 key，防止跨地址外泄。
 
 ## 8. 设置与凭据
 
 `src-tauri/src/settings/`：
 
 - `types.rs`：持久化类型（`LlmProviderConfig`、`LlmSettings`）与 IPC 视图 / 输入。
-- `manager.rs`：`SettingsManager::load/save/current_view/resolve_probe`，保存后更新共享 `RwLock<LlmConfig>`。
+- `manager.rs`：`SettingsManager::load/save/current_view/resolve_probe/set_academic_direct`，在单一 `RwLock<SettingsState>` 下暂存提交并在写失败时回滚，保存后更新共享 `RwLock<LlmConfig>`。
 - `normalize.rs`：trim、ID 去重、base URL 校验、空字段回填默认值；`Load` 宽松、`Save` 严格。
 - `migration.rs`：旧版单服务商 `{api_key, base_url, model}` 和未版本化多服务商格式迁移到 schema v2。
-- `src-tauri/src/credentials.rs`：key 存 `credentials.json`，Unix 0600；只提供 set/get/has/remove/retain，不经 IPC 返回。
+- `src-tauri/src/credentials.rs`：key 存 `credentials.json`，原子建目录并以唯一临时文件 + `sync_all` + 原子替换写入（Unix 建文件即 `0600`；Windows 使用当前用户级 DPAPI 加密 + `MoveFileExW`）；只提供 set/get/has/remove/retain，不经 IPC 返回。
+- 网络设置 `academic_direct` 持久化在 `settings.json`，切换时即时更新 `ArxivHttpClient` / `OpenAlexHttpClient` 直连开关（绕过系统代理）。
 
 保存语义：
 
@@ -187,8 +188,7 @@ SSE 处理：
 - `App.tsx`：侧边栏、搜索 / 信息流列表、详情、摘要、阅读器 overlay；各区域独立 loading / error。
 - `SettingsPanel.tsx`：多服务商列表、编辑、模型拉取、连接测试、高级兼容性。
 - `ReaderView.tsx`：下载 PDF、持有 document、页码 / 缩放 / 选区、AI 面板。
-- `PdfPane.tsx`：canvas + text layer；`AiPanel.tsx`：分析 / 问答 tab、选区解释、流式气泡。
-- `ReviewView.tsx`：三脑评审全屏页（MAGI 终端风）、三列评审、群聊、最终表决。
+- `PdfPane.tsx`：canvas + text layer；`AiPanel.tsx`：问答 / 分析 / 审稿三 tab、选区解释与翻译、流式停止；`ReviewTab.tsx`：阅读器内三维度审稿、Markdown 导出与一键跳转问答核实。
 - `api/ipc.ts`：唯一调用 `invoke` 的地方；组件不直接 import `@tauri-apps/api`。
 - `types.ts`：手写 Rust 类型镜像；Rust 字段改动必须同步。
 - `styles.css`：Tailwind v4 入口，只有 `@theme` token、base 和 PDF.js `textLayer`。
@@ -204,39 +204,22 @@ SSE 处理：
 | 设置 / 凭据 | `src-tauri/src/settings/tests.rs`、`credentials.rs` | 临时目录单测 |
 | 前端 | 无单测 | `pnpm typecheck` + `pnpm build` + 手动冒烟 |
 
-## 12. 三脑评审与群聊（实验性）
+## 12. 审稿视角（三维度批判审稿）
 
-入口在论文详情面板「开始阅读」旁，全屏 `ReviewView` overlay；没有导航项。
+入口在论文详情面板「开始阅读」旁的「审稿视角」，或在内置阅读器右侧 AI 面板直接切到「审稿」Tab，**与 PDF 并排展示**。
 
-### 初始评审
+### 并行三维度审稿
 
-- `App::review_paper`（`crates/usecases/src/review.rs`）用 `tokio::join!` 并行调用三个人格：
-  - `Rigor`（严谨）：方法、统计、claim 与实验是否匹配。
-  - `Repro`（复现）：数据 / 代码、超参、算力、评估协议。
-  - `Insight`（洞见）：新颖性、与已有工作的差异、实际价值。
+- `App::review_paper`（`crates/usecases/src/review.rs`）用 `tokio::join!` 并行调用三个正交审稿视角：
+  - `Rigor`（严谨性）：方法、统计、消融与 claim/实验匹配度。
+  - `Repro`（可复现性）：数据 / 代码、超参、算力、评估协议。
+  - `Insight`（洞察力）：新颖性、与已有工作的差异、实际价值。
 - 每条走 `ReviewProvider::review_persona`，严格 JSON 解析（`parse_persona_review`）；缺字段、越界 confidence、非 JSON 一律 `InvalidLlmOutput`。
-- 失败槽位保留为 `PersonaOutcome::Failed { persona, message }`，不丢弃；有失败时 verdict 为 `Incomplete`。
+- 失败槽位保留为 `PersonaOutcome::Failed { persona, message }`，不丢弃；有失败时 verdict 为 `Incomplete`，前端始终保留「重新全文审稿 / 重审摘要」入口。
 - 聚合规则（纯函数 `aggregate_review`）：任一失败 → `Incomplete`；3:0 非 borderline → `Consensus`；2:1 非 borderline → `Majority`；其余（含全 borderline）→ `Split`。
-- 仅摘要时 confidence 上限 `MAGI_ABSTRACT_CONFIDENCE_CAP = 70`，并在 UI 标注 `CONFIDENCE ≤ 70`。
-
-### 群聊
-
-- 前端维护一份共享 `transcript`，按 `Rigor → Repro → Insight` 顺序串行调用 `persona_chat_stream`；后发言者能看到前面的发言。
-- 每次请求带 `own_review`（自己的初评）和 `panel_reviews`（另外两人的初评），prompt 层过滤掉自己，避免重复注入。
-- transcript 预算 `MAGI_TRANSCRIPT_BUDGET = 12000` 字符，按整轮从旧到新裁剪；问题预算 2000 字符，上下文复用 `QA_CONTEXT_BUDGET = 40000`（头 3/4 + 尾 1/4）。
-- 流式仍走 `Channel<String>`；三个脑各用一次独立 command，前端按列渲染，不做多路复用。
-
-### 最终表决
-
-- 「形成结论」调用一次 `finalize_opinions`；后端 `tokio::join!` 三个 `persona_opinion`，每个只收到共享 transcript + 自己的初评 + 另外两人的**初评**，不收彼此的表态。
-- 返回 `OpinionBatch { outcomes, verdict }`；失败槽位同样带 `persona`，聚合规则与初评共用。
-- 这是对群聊趋同的保险：讨论可以互相影响，最终判断必须独立。
-
-### 材料与视觉
-
-- 默认标题 + 摘要；「加载全文重评」复用 `download_pdf` + PDF.js `extractFullText`，再带 `context` 重跑评审。
-- 页面为深色等宽终端：三列 1px 网格、UNIT 01/02/03、状态灯、票型条、`magi-scanlines` 扫描线；不使用 EVA logo 或 MAGI 原名作为产品文案。
-- `ReviewResult::PROMPT_VERSION` / `PersonaAnswer::PROMPT_VERSION` 当前为 `v1`；改 prompt 必须 bump。
+- 有 PDF 时优先复用 `ReaderView` 已提取的全文直接审稿；仅摘要预审时 confidence 上限 `MAGI_ABSTRACT_CONFIDENCE_CAP = 70`。
+- 每条 `riskiest_claim` 支持一键「去问答核实」，直接跳到「问答」Tab 基于全文追问；顶部支持「停止」取消在途请求与「复制报告（Markdown）」。
+- 后端 `crates/usecases/src/magi.rs` 的群聊与终局表决能力暂保留于用例层，当前桌面 UI 已收敛到阅读器内审稿 + 问答链路。
 
 ## 13. 当前边界
 

@@ -13,9 +13,8 @@ use paperflow_adapters::{
     provider_catalog,
 };
 use paperflow_core::{
-    FeedPage, FinalizeRequest, OpinionBatch, Paper, PersonaAnswer, PersonaChatRequest, QaRequest,
-    QaResponse, ReviewRequest, ReviewResult, SearchResponse, Source, Summary, TranslateRequest,
-    Translation,
+    FeedPage, Paper, QaRequest, QaResponse, ReviewRequest, ReviewResult, SearchResponse, Source,
+    Summary, TranslateRequest, Translation,
 };
 use tauri::State;
 
@@ -102,12 +101,6 @@ pub async fn browse_feed(
         .map_err(to_ipc)
 }
 
-/// Summarize a paper (non-streaming).
-#[tauri::command]
-pub async fn summarize_paper(state: State<'_, AppState>, paper: Paper) -> IpcResult<Summary> {
-    state.app.summarize(&paper).await.map_err(to_ipc)
-}
-
 /// Streaming paper summary: deltas via Channel, structured summary as return.
 #[tauri::command]
 pub async fn summarize_paper_stream(
@@ -131,12 +124,6 @@ pub async fn summarize_paper_stream(
     .await
 }
 
-/// Answer a question over PDF context (non-streaming).
-#[tauri::command]
-pub async fn ask_paper(state: State<'_, AppState>, request: QaRequest) -> IpcResult<QaResponse> {
-    state.app.ask_paper(request).await.map_err(to_ipc)
-}
-
 /// Streaming Q&A: deltas via Channel, full response as return value.
 #[tauri::command]
 pub async fn ask_paper_stream(
@@ -158,15 +145,6 @@ pub async fn ask_paper_stream(
         .map_err(to_ipc)
     })
     .await
-}
-
-/// Translate a text selection into Simplified Chinese.
-#[tauri::command]
-pub async fn translate_text(
-    state: State<'_, AppState>,
-    request: TranslateRequest,
-) -> IpcResult<Translation> {
-    state.app.translate_text(request).await.map_err(to_ipc)
 }
 
 /// Streaming translation: deltas via Channel, full result as return value.
@@ -206,7 +184,7 @@ pub fn set_academic_direct(state: State<'_, AppState>, direct: bool) -> IpcResul
     Ok(())
 }
 
-/// Round-table review: three personas review independently and return
+/// Critical review: three orthogonal lenses review independently and return
 /// structured results plus an aggregate verdict.
 #[tauri::command]
 pub async fn review_paper(
@@ -217,43 +195,6 @@ pub async fn review_paper(
     let app = state.app.clone();
     run_cancellable(&state.tasks, request_id, async move {
         app.review_paper(request).await.map_err(to_ipc)
-    })
-    .await
-}
-
-/// Round-table group chat: streaming answer from one persona.
-#[tauri::command]
-pub async fn persona_chat_stream(
-    state: State<'_, AppState>,
-    request: PersonaChatRequest,
-    on_event: tauri::ipc::Channel<String>,
-    request_id: Option<String>,
-) -> IpcResult<PersonaAnswer> {
-    let app = state.app.clone();
-    let channel = on_event.clone();
-
-    run_cancellable(&state.tasks, request_id, async move {
-        app.persona_chat_stream(request, move |delta| {
-            if let Err(error) = channel.send(delta) {
-                tracing::debug!(%error, "persona chat channel closed");
-            }
-        })
-        .await
-        .map_err(to_ipc)
-    })
-    .await
-}
-
-/// Collect three independent final opinions and aggregate them.
-#[tauri::command]
-pub async fn finalize_opinions(
-    state: State<'_, AppState>,
-    request: FinalizeRequest,
-    request_id: Option<String>,
-) -> IpcResult<OpinionBatch> {
-    let app = state.app.clone();
-    run_cancellable(&state.tasks, request_id, async move {
-        app.finalize_opinions(request).await.map_err(to_ipc)
     })
     .await
 }
@@ -312,7 +253,7 @@ fn missing_config(message: String) -> LlmEndpointError {
 }
 
 /// Fetch available models for a provider; blank key reuses the saved key only
-/// when `base_url` matches the persisted endpoint.
+/// when `base_url` matches the persisted endpoint. Does not require a model ID.
 #[tauri::command]
 pub async fn fetch_llm_models(
     state: State<'_, AppState>,
@@ -320,7 +261,7 @@ pub async fn fetch_llm_models(
 ) -> std::result::Result<LlmModelList, LlmEndpointError> {
     let config = state
         .settings
-        .resolve_probe(&input)
+        .resolve_probe(&input, false)
         .map_err(missing_config)?;
 
     state.app.llm.fetch_models(&config).await
@@ -334,7 +275,7 @@ pub async fn test_llm_connection(
 ) -> std::result::Result<ConnectionTestResult, LlmEndpointError> {
     let config = state
         .settings
-        .resolve_probe(&input)
+        .resolve_probe(&input, true)
         .map_err(missing_config)?;
 
     state.app.llm.test_connection(&config).await
