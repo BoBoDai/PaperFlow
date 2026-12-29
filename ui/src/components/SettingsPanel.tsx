@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 
 import {
   fetchLlmModels,
@@ -9,6 +16,7 @@ import {
   testLlmConnection,
 } from '../api/ipc';
 import { formatLlmError, ipcErrorMessage } from '../lib/ipcError';
+import { reorderList } from '../lib/list';
 import type {
   ConnectionTestResult,
   LlmCompat,
@@ -117,9 +125,20 @@ export default function SettingsPanel({
   const [saved, setSaved] = useState(false);
   const [networkBusy, setNetworkBusy] = useState(false);
   const [networkError, setNetworkError] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
 
   const modelRequests = useRef<Record<string, number>>({});
   const probeRequests = useRef<Record<string, number>>({});
+  const providerListRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = useRef(false);
+  const dragStateRef = useRef<{
+    id: string;
+    fromIndex: number;
+    startY: number;
+    active: boolean;
+    dropIndex: number;
+  } | null>(null);
 
   useEffect(() => {
     // Invalidate in-flight probe/model requests whenever the dialog opens or closes.
@@ -182,6 +201,107 @@ export default function SettingsPanel({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open) {
+      dragStateRef.current = null;
+      setDraggingId(null);
+      setDropIndex(null);
+      return;
+    }
+
+    const computeDropIndex = (clientY: number, count: number): number => {
+      const container = providerListRef.current;
+      if (!container) return count;
+      const rows = Array.from(
+        container.querySelectorAll<HTMLElement>('[data-provider-row]'),
+      );
+      for (let i = 0; i < rows.length; i += 1) {
+        const rect = rows[i]?.getBoundingClientRect();
+        if (rect && clientY < rect.top + rect.height / 2) {
+          return i;
+        }
+      }
+      return rows.length;
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      const state = dragStateRef.current;
+      if (!state) return;
+
+      if (!state.active) {
+        if (Math.abs(event.clientY - state.startY) < 5) return;
+        state.active = true;
+        setDraggingId(state.id);
+      }
+
+      event.preventDefault();
+      const nextIndex = computeDropIndex(
+        event.clientY,
+        settings?.providers.length ?? 0,
+      );
+      state.dropIndex = nextIndex;
+      setDropIndex(nextIndex);
+    };
+
+    const finishDrag = (commit: boolean) => {
+      const state = dragStateRef.current;
+      if (!state) return;
+      dragStateRef.current = null;
+
+      if (state.active) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+
+        if (commit) {
+          const from = state.fromIndex;
+          const insertAt = state.dropIndex;
+          setSettings((current) => {
+            if (!current) return current;
+            const reordered = reorderList(current.providers, from, insertAt);
+            const changed = reordered.some(
+              (item, idx) => item.id !== current.providers[idx]?.id,
+            );
+            if (!changed) return current;
+            setSaved(false);
+            return { ...current, providers: reordered };
+          });
+        }
+      }
+
+      setDraggingId(null);
+      setDropIndex(null);
+    };
+
+    const onPointerUp = () => finishDrag(true);
+    const onPointerCancel = () => finishDrag(false);
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+    };
+  }, [open, settings?.providers.length]);
+
+  const startProviderDrag = (
+    event: ReactPointerEvent<HTMLElement>,
+    providerId: string,
+    index: number,
+  ) => {
+    if (event.button !== 0 || (settings?.providers.length ?? 0) <= 1) return;
+    dragStateRef.current = {
+      id: providerId,
+      fromIndex: index,
+      startY: event.clientY,
+      active: false,
+      dropIndex: index,
+    };
+  };
 
   const updateAcademicDirect = async (direct: boolean) => {
     if (networkBusy) return;
@@ -515,56 +635,100 @@ export default function SettingsPanel({
 
         <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr]">
           <aside className="flex flex-col gap-1 overflow-y-auto border-r border-border p-3">
-            <div className="px-2 pb-2 pt-1 text-[11px] uppercase tracking-[0.6px] text-fg-dim">
-              模型服务
+            <div className="flex items-center justify-between px-2 pb-2 pt-1 text-[11px] uppercase tracking-[0.6px] text-fg-dim">
+              <span>模型服务</span>
+              {(settings?.providers.length ?? 0) > 1 && (
+                <span className="text-[10px] normal-case tracking-normal opacity-75">
+                  可拖拽排序
+                </span>
+              )}
             </div>
 
-            {settings?.providers.map((provider) => (
-              <button
-                key={provider.id}
-                className={`flex w-full items-center gap-2.5 rounded-[9px] border px-2.5 py-2.5 text-left text-inherit transition-colors ${
-                  page === 'providers' && provider.id === selectedId
-                    ? 'border-accent bg-bg-hover'
-                    : 'border-transparent hover:bg-bg-hover'                }`}
-                onClick={() => {
-                  setSelectedId(provider.id);
-                  setPage('providers');
-                }}
-              >
-                <span className="grid h-[30px] w-[30px] flex-none place-items-center rounded-lg border border-border bg-bg text-xs font-semibold text-accent">
-                  {provider.name.trim().slice(0, 1) || '?'}
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[13px] font-medium">
-                    {provider.name || '未命名服务商'}
-                  </span>
-                  <span className="truncate text-[11px] text-fg-dim">
-                    {provider.model ||
-                      (isCliProvider(provider.provider)
-                        ? 'CLI 默认模型'
-                        : '未设置模型')}
-                  </span>
-                </span>
-                <span
-                  className={`flex-none text-[10px] ${
-                    isCliProvider(provider.provider) || provider.has_api_key
-                      ? 'text-ok'
-                      : 'text-fg-dim'
-                  }`}
-                >
-                  {isCliProvider(provider.provider)
-                    ? '本地 CLI'
-                    : provider.has_api_key
-                      ? '已配置'
-                      : '未配置'}
-                </span>
-                {provider.id === settings.active_id && (
-                  <span className="flex-none rounded-full bg-[rgba(110,168,254,0.16)] px-1.5 py-px text-[10px] text-accent">
-                    当前
-                  </span>
-                )}
-              </button>
-            ))}
+            <div
+              ref={providerListRef}
+              className={`flex flex-col gap-1 ${draggingId ? 'select-none' : ''}`}
+            >
+              {settings?.providers.map((provider, index) => {
+                const isDragged = draggingId === provider.id;
+                const showTopLine =
+                  draggingId !== null && dropIndex === index && !isDragged;
+                const showBottomLine =
+                  draggingId !== null &&
+                  index === settings.providers.length - 1 &&
+                  dropIndex === settings.providers.length &&
+                  !isDragged;
+
+                return (
+                  <div key={provider.id} data-provider-row={provider.id} className="relative">
+                    {showTopLine && (
+                      <div className="pointer-events-none absolute -top-1 left-1 right-1 z-10 h-0.5 rounded-full bg-accent" />
+                    )}
+                    <button
+                      className={`group flex w-full items-center gap-2 rounded-[9px] border px-2 py-2.5 text-left text-inherit transition-colors ${
+                        isDragged
+                          ? 'cursor-grabbing border-accent/60 bg-bg-hover opacity-50'
+                          : page === 'providers' && provider.id === selectedId
+                            ? 'cursor-grab border-accent bg-bg-hover'
+                            : 'cursor-grab border-transparent hover:bg-bg-hover'
+                      }`}
+                      onPointerDown={(event) =>
+                        startProviderDrag(event, provider.id, index)
+                      }
+                      onClick={() => {
+                        if (suppressClickRef.current) return;
+                        setSelectedId(provider.id);
+                        setPage('providers');
+                      }}
+                    >
+                      {settings.providers.length > 1 && (
+                        <span
+                          className="flex-none select-none text-[11px] leading-none text-fg-dim/45 group-hover:text-fg-dim"
+                          aria-hidden="true"
+                          title="按住拖拽调整顺序"
+                        >
+                          ⋮⋮
+                        </span>
+                      )}
+                      <span className="grid h-[30px] w-[30px] flex-none place-items-center rounded-lg border border-border bg-bg text-xs font-semibold text-accent">
+                        {provider.name.trim().slice(0, 1) || '?'}
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-[13px] font-medium">
+                          {provider.name || '未命名服务商'}
+                        </span>
+                        <span className="truncate text-[11px] text-fg-dim">
+                          {provider.model ||
+                            (isCliProvider(provider.provider)
+                              ? 'CLI 默认模型'
+                              : '未设置模型')}
+                        </span>
+                      </span>
+                      <span
+                        className={`flex-none text-[10px] ${
+                          isCliProvider(provider.provider) || provider.has_api_key
+                            ? 'text-ok'
+                            : 'text-fg-dim'
+                        }`}
+                      >
+                        {isCliProvider(provider.provider)
+                          ? '本地 CLI'
+                          : provider.has_api_key
+                            ? '已配置'
+                            : '未配置'}
+                      </span>
+                      {provider.id === settings.active_id && (
+                        <span className="flex-none rounded-full bg-[rgba(110,168,254,0.16)] px-1.5 py-px text-[10px] text-accent">
+                          当前
+                        </span>
+                      )}
+                    </button>
+                    {showBottomLine && (
+                      <div className="pointer-events-none absolute -bottom-1 left-1 right-1 z-10 h-0.5 rounded-full bg-accent" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
 
             <button
               className="mt-1.5 rounded-[9px] border border-dashed border-border px-2.5 py-2.5 text-left text-[12.5px] text-fg-dim hover:border-accent hover:text-accent"
@@ -663,6 +827,41 @@ export default function SettingsPanel({
 
                 {settings && selected && (
                   <div className="flex flex-col gap-4">
+                    <div
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 ${
+                        selected.id === settings.active_id
+                          ? 'border-accent/45 bg-[rgba(110,168,254,0.10)]'
+                          : 'border-border bg-bg'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-semibold">
+                            {selected.name || '未命名服务商'}
+                          </span>
+                          {selected.id === settings.active_id && (
+                            <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-white">
+                              ✓ 当前使用中
+                            </span>
+                          )}
+                        </div>
+                        <p className="m-0 mt-0.5 text-[11.5px] text-fg-dim">
+                          {selected.id === settings.active_id
+                            ? '摘要、问答、翻译与审稿均将使用此服务。'
+                            : '点击右侧按钮切换为此服务，保存后生效。'}
+                        </p>
+                      </div>
+                      {selected.id !== settings.active_id && (
+                        <button
+                          type="button"
+                          className="shrink-0 rounded-lg border border-accent bg-accent px-4 py-2 text-[13px] font-semibold text-white shadow-[0_2px_10px_rgba(110,168,254,0.35)] transition-opacity hover:opacity-90"
+                          onClick={setActive}
+                        >
+                          ★ 设为当前服务
+                        </button>
+                      )}
+                    </div>
+
                     <SettingsCard
                       title="服务商"
                       description="选择预设或自定义，名称仅用于本地区分。"
@@ -1005,22 +1204,13 @@ export default function SettingsPanel({
                 </details>
                 )}
 
-                <div className="mt-1.5 flex gap-2">
-                  <button
-                    className="rounded-md border border-border px-3.5 py-1.5 text-[12.5px] text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
-                    onClick={setActive}
-                    disabled={selected.id === settings.active_id}
-                  >
-                    {selected.id === settings.active_id
-                      ? '当前使用中'
-                      : '设为当前'}
-                  </button>
+                <div className="mt-1.5 flex items-center justify-end gap-2">
                   <button
                     className="rounded-md border border-[rgba(255,122,122,0.45)] px-3.5 py-1.5 text-[12.5px] text-danger hover:bg-[rgba(255,122,122,0.12)] disabled:opacity-45"
                     onClick={() => removeProvider(selected.id)}
                     disabled={settings.providers.length <= 1}
                   >
-                    删除
+                    删除此服务商
                   </button>
                 </div>
                   </div>
