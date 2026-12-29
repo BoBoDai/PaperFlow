@@ -60,9 +60,9 @@ interface VisualLine {
 }
 
 const HEADING_RE =
-  /^(?:[A-Z]\.\d*|\d+(?:\.\d+)*\.?)\s+[A-Z]|^(?:Abstract|Introduction|Related Work|Background|Method|Methods|Methodology|Experiments?|Results?|Discussion|Conclusion|Conclusions|Limitations?|Acknowledgments?|Acknowledgements?|References|Appendix)\b/i;
+  /^(?:[IVX]+\.\s+[A-Z]|[A-Z]\.\d*\.?\s+[A-Z]|\d+(?:\.\d+)*\.?\s+[A-Z]|Abstract|Introduction|Related Work|Background|Method|Methods|Methodology|Experiments?|Results?|Discussion|Conclusion|Conclusions|Limitations?|Acknowledgments?|Acknowledgements?|References|Appendix)\b/i;
 
-const CAPTION_RE = /^(?:Figure|Fig\.|Table|Algorithm|Listing)\s*\d+/i;
+const CAPTION_RE = /^(?:Figure|Fig\.|Table|Algorithm|Listing)\s*(?:[IVX]+|\d+)/i;
 
 const PURE_MARGIN_NUMBER_RE = /^[-–—\s]*\d{1,4}[-–—\s]*$/;
 
@@ -71,19 +71,19 @@ const MATH_FONT_RE =
 
 const BOLD_FONT_RE = /(?:bold|cmbx|bx\d|demi|semibold|heavy|-bd\b)/i;
 
-const MATH_SYMBOL_RE = /[∑∏∫∂∇∈∉∋∀∃≤≥≠≈≡∝×÷±∓∞√∝→←↔⇒⇔α-ωΑ-Ω⟨⟩‖]/g;
+const MATH_SYMBOL_RE = /[∑∏∫∂∇∈∉∋∀∃≤≥≠≈≡∝×÷±∓∞√→←↔⇒⇔α-ωΑ-Ω⟨⟩‖]/g;
 
 /**
  * Pure, column-aware layout grouper turning normalized PDF text spans into
- * paragraph/heading/caption blocks with exact line-level erasure rectangles
- * and collision-clamped maximum heights.
+ * paragraph/heading/caption blocks with exact line-level erasure rectangles,
+ * table/equation isolation, and collision-clamped maximum heights.
  */
 export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
   const filtered = rawItems.filter((item) => {
     const trimmed = item.text.trim();
     if (!trimmed) return false;
     if (
-      (item.top < 0.045 || item.bottom > 0.955) &&
+      (item.top < 0.042 || item.bottom > 0.958) &&
       PURE_MARGIN_NUMBER_RE.test(trimmed)
     ) {
       return false;
@@ -93,28 +93,31 @@ export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
 
   if (filtered.length === 0) return [];
 
-  const lines = groupItemsIntoLines(filtered);
+  // Detect a vertical two-column gutter BEFORE line grouping so narrow IEEE/CVPR
+  // center gutters (~16pt / 0.025 page width) can NEVER be bridged into one line.
+  const gutterX = detectColumnGutter(filtered);
+
+  const lines = groupItemsIntoLines(filtered, gutterX);
   if (lines.length === 0) return [];
 
-  annotateBaselinePeers(lines);
+  annotateBaselinePeers(lines, gutterX);
 
-  const orderedLines = sortLinesReadingOrder(lines);
+  const orderedLines = sortLinesReadingOrder(lines, gutterX);
   const medianFont = computeMedianFont(orderedLines);
+  const tableZones = detectTableZones(orderedLines, gutterX);
 
-  // Separate non-prose lines (math equations, multi-column table rows) early so
-  // they never merge into adjacent paragraphs and still act as layout obstacles.
   const proseLines: VisualLine[] = [];
-  const obstacles: NormalizedRect[] = [];
+  const obstacles: NormalizedRect[] = [...tableZones];
 
   for (const line of orderedLines) {
-    if (isEquationOrTableLine(line)) {
+    if (isInsideAnyZone(line, tableZones) || isEquationOrTableLine(line)) {
       obstacles.push(lineToRect(line));
     } else {
       proseLines.push(line);
     }
   }
 
-  const merged = mergeLinesIntoParagraphs(proseLines, medianFont);
+  const merged = mergeLinesIntoParagraphs(proseLines, medianFont, gutterX);
 
   const candidates: Array<{
     draft: ParagraphDraft;
@@ -143,7 +146,6 @@ export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
     candidates.push({ draft, text: cleanedText, kind });
   }
 
-  // Register every translatable block's bounding box as an obstacle for blocks above it.
   const allBoxes: NormalizedRect[] = [
     ...obstacles,
     ...candidates.map(({ draft }) => ({
@@ -159,24 +161,30 @@ export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
     const y = clamp01(draft.top);
     const width = clamp01(Math.max(0.02, draft.right - draft.left));
     const height = clamp01(Math.max(0.01, draft.bottom - draft.top));
-    const bottom = y + height;
 
-    // Find the nearest obstacle below this block that horizontally overlaps its column.
-    let nearestBelow = 0.965;
+    // Find the nearest obstacle or block below this block in the same horizontal span.
+    let nearestBelow = 0.968;
     for (const box of allBoxes) {
+      // Skip self (same origin) and boxes above us.
+      if (Math.abs(box.y - y) < 0.0015 && Math.abs(box.x - x) < 0.0015) {
+        continue;
+      }
       if (box.y <= y + 0.002) continue;
       const horizOverlap =
         Math.min(x + width, box.x + box.width) - Math.max(x, box.x);
-      if (horizOverlap <= 0.01) continue;
-      if (box.y >= bottom - 0.004 && box.y < nearestBelow) {
+      if (horizOverlap <= 0.015) continue;
+      if (box.y < nearestBelow) {
         nearestBelow = box.y;
       }
     }
 
-    // Leave a tiny breathing gap (0.003 ≈ 2-3px) above the next block/equation.
-    const maxBottom = Math.max(bottom, nearestBelow - 0.003);
+    // Clamp strictly above `nearestBelow` so blocks NEVER overlap each other.
+    const safeLimit = Math.max(draft.fontHeight * 1.15, nearestBelow - y - 0.0025);
     const maxHeight = clamp01(
-      Math.min(maxBottom - y, height + Math.max(0.018, draft.fontHeight * 1.4)),
+      Math.min(
+        safeLimit,
+        Math.max(height, Math.min(safeLimit, height + draft.fontHeight * 0.9)),
+      ),
     );
 
     return {
@@ -184,7 +192,7 @@ export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
       x,
       y,
       width,
-      height,
+      height: Math.min(height, maxHeight),
       maxHeight,
       lineRects: draft.lineRects,
       fontRatio: draft.fontHeight,
@@ -196,6 +204,59 @@ export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
   });
 
   return blocks;
+}
+
+/**
+ * Detect the x-coordinate of a center two-column gutter (typically 0.47–0.53)
+ * by measuring how many text spans exist strictly to the left vs right of each
+ * candidate split while crossing spans remain rare.
+ */
+function detectColumnGutter(items: RawPdfTextItem[]): number | null {
+  if (items.length < 8) return null;
+
+  let bestX: number | null = null;
+  let bestScore = -1;
+
+  for (let step = 44; step <= 56; step += 1) {
+    const x = step / 100;
+    let leftCount = 0;
+    let rightCount = 0;
+    let crossingCount = 0;
+
+    for (const item of items) {
+      if (item.right <= x + 0.003) {
+        leftCount += 1;
+      } else if (item.left >= x - 0.003) {
+        rightCount += 1;
+      } else {
+        crossingCount += 1;
+      }
+    }
+
+    const total = leftCount + rightCount + crossingCount;
+    if (total === 0) continue;
+    const minSide = Math.min(leftCount, rightCount);
+    const crossingRatio = crossingCount / total;
+
+    // A genuine two-column page has substantial content on both sides and very
+    // few raw spans crossing the center gutter (titles/abstracts only).
+    if (minSide >= Math.max(4, total * 0.18) && crossingRatio <= 0.16) {
+      const score = minSide - crossingCount * 4;
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = x;
+      }
+    }
+  }
+
+  return bestX;
+}
+
+function columnOf(left: number, right: number, gutterX: number | null): 'left' | 'right' | 'full' {
+  if (gutterX === null) return 'full';
+  if (right <= gutterX + 0.006) return 'left';
+  if (left >= gutterX - 0.006) return 'right';
+  return 'full';
 }
 
 function lineToRect(line: VisualLine): NormalizedRect {
@@ -219,7 +280,10 @@ function isBoldItem(item: RawPdfTextItem): boolean {
   return false;
 }
 
-function groupItemsIntoLines(items: RawPdfTextItem[]): VisualLine[] {
+function groupItemsIntoLines(
+  items: RawPdfTextItem[],
+  gutterX: number | null,
+): VisualLine[] {
   const sorted = [...items].sort((a, b) => {
     const midA = (a.top + a.bottom) / 2;
     const midB = (b.top + b.bottom) / 2;
@@ -232,6 +296,7 @@ function groupItemsIntoLines(items: RawPdfTextItem[]): VisualLine[] {
 
   for (const item of sorted) {
     const itemMid = (item.top + item.bottom) / 2;
+    const itemCol = columnOf(item.left, item.right, gutterX);
     const nonSpaceLen = item.text.replace(/\s+/g, '').length;
     const mathCount = isMathItem(item)
       ? nonSpaceLen
@@ -240,36 +305,69 @@ function groupItemsIntoLines(items: RawPdfTextItem[]): VisualLine[] {
 
     let bestLine: VisualLine | null = null;
     let bestGap = Number.POSITIVE_INFINITY;
+    let isScriptAttachment = false;
 
     for (let i = lines.length - 1; i >= 0; i -= 1) {
       const line = lines[i];
       if (!line) continue;
+
+      // Never bridge a detected two-column center gutter when grouping lines.
+      if (gutterX !== null) {
+        const lineCol = columnOf(line.left, line.right, gutterX);
+        if (
+          (lineCol === 'left' && itemCol === 'right') ||
+          (lineCol === 'right' && itemCol === 'left')
+        ) {
+          continue;
+        }
+      }
+
       const lineMid = (line.top + line.bottom) / 2;
       const maxFont = Math.max(line.fontHeight, item.fontHeight);
       if (itemMid - lineMid > maxFont * 2.5) break;
-      if (Math.abs(itemMid - lineMid) > maxFont * 0.55) continue;
+
+      const isSubOrSuper =
+        item.fontHeight < line.fontHeight * 0.85 &&
+        item.bottom >= line.top - line.fontHeight * 0.35 &&
+        item.top <= line.bottom + line.fontHeight * 0.35;
+
+      if (!isSubOrSuper && Math.abs(itemMid - lineMid) > maxFont * 0.5) {
+        continue;
+      }
 
       const gap = item.left - line.right;
-      const maxHorizontalGap = Math.max(0.026, maxFont * 2.5);
-      if (gap < -maxFont * 1.2 || gap > maxHorizontalGap) continue;
+      // Keep horizontal gap tight enough (~8–10pt on Letter) to merge normal and
+      // justified word spaces while NEVER crossing IEEE column gutters or table columns.
+      const maxHorizontalGap = isSubOrSuper
+        ? Math.min(0.012, maxFont * 1.0)
+        : Math.min(0.015, maxFont * 1.25);
+
+      if (gap < -maxFont * 1.1 || gap > maxHorizontalGap) continue;
 
       if (gap < bestGap) {
         bestGap = gap;
         bestLine = line;
+        isScriptAttachment = isSubOrSuper;
       }
     }
 
     if (bestLine) {
       const needsSpace =
+        !isScriptAttachment &&
         bestGap > Math.max(bestLine.fontHeight, item.fontHeight) * 0.14 &&
         !bestLine.text.endsWith(' ') &&
         !item.text.startsWith(' ');
       bestLine.text = `${bestLine.text}${needsSpace ? ' ' : ''}${item.text}`;
       bestLine.left = Math.min(bestLine.left, item.left);
-      bestLine.top = Math.min(bestLine.top, item.top);
       bestLine.right = Math.max(bestLine.right, item.right);
-      bestLine.bottom = Math.max(bestLine.bottom, item.bottom);
-      bestLine.fontHeight = (bestLine.fontHeight + item.fontHeight) / 2;
+      if (!isScriptAttachment) {
+        bestLine.top = Math.min(bestLine.top, item.top);
+        bestLine.bottom = Math.max(bestLine.bottom, item.bottom);
+        bestLine.fontHeight = (bestLine.fontHeight + item.fontHeight) / 2;
+      } else {
+        bestLine.top = Math.min(bestLine.top, item.top);
+        bestLine.bottom = Math.max(bestLine.bottom, item.bottom);
+      }
       bestLine.mathChars += mathCount;
       bestLine.totalChars += nonSpaceLen;
       bestLine.boldChars += boldCount;
@@ -298,20 +396,27 @@ function groupItemsIntoLines(items: RawPdfTextItem[]): VisualLine[] {
 }
 
 /**
- * Count how many disjoint horizontal spans share each line's vertical band.
- * A two-column page normally has at most 2 peers on one baseline; 3+ disjoint
- * short spans on the same baseline strongly indicate a table row or figure diagram.
+ * Count disjoint sibling spans sharing each line's baseline WITHIN THE SAME
+ * COLUMN (so left-column and right-column prose lines don't count each other as
+ * table peers, whereas a 3+ column table inside one half-page cleanly gets
+ * `baselinePeers >= 3`).
  */
-function annotateBaselinePeers(lines: VisualLine[]): void {
+function annotateBaselinePeers(
+  lines: VisualLine[],
+  gutterX: number | null,
+): void {
   for (let i = 0; i < lines.length; i += 1) {
     const a = lines[i];
     if (!a) continue;
+    const colA = columnOf(a.left, a.right, gutterX);
     const midA = (a.top + a.bottom) / 2;
     let peers = 1;
     for (let j = 0; j < lines.length; j += 1) {
       if (i === j) continue;
       const b = lines[j];
       if (!b) continue;
+      const colB = columnOf(b.left, b.right, gutterX);
+      if (colA !== 'full' && colB !== 'full' && colA !== colB) continue;
       const midB = (b.top + b.bottom) / 2;
       const band = Math.max(a.fontHeight, b.fontHeight) * 0.6;
       if (Math.abs(midA - midB) <= band) {
@@ -322,30 +427,116 @@ function annotateBaselinePeers(lines: VisualLine[]): void {
   }
 }
 
+/**
+ * Detect rectangular table zones (3+ vertically nearby rows with 3+ disjoint
+ * column cells inside the same half-page or full-width span) so every cell in
+ * the table — including 2-word row labels like "hip pitch" — stays untouched.
+ */
+function detectTableZones(
+  lines: VisualLine[],
+  gutterX: number | null,
+): NormalizedRect[] {
+  const tableLines = lines.filter(
+    (line) => line.baselinePeers >= 3 && !CAPTION_RE.test(line.text),
+  );
+  if (tableLines.length < 6) return [];
+
+  const buckets = new Map<string, VisualLine[]>();
+  for (const line of tableLines) {
+    const col = columnOf(line.left, line.right, gutterX);
+    const list = buckets.get(col) ?? [];
+    list.push(line);
+    buckets.set(col, list);
+  }
+
+  const zones: NormalizedRect[] = [];
+  for (const group of buckets.values()) {
+    group.sort((a, b) => a.top - b.top);
+    let cluster: VisualLine[] = [];
+
+    const flushCluster = () => {
+      // Count distinct vertical rows in this cluster.
+      const rowBands: number[] = [];
+      for (const item of cluster) {
+        const mid = (item.top + item.bottom) / 2;
+        if (
+          rowBands.length === 0 ||
+          Math.abs(mid - (rowBands[rowBands.length - 1] ?? 0)) > 0.008
+        ) {
+          rowBands.push(mid);
+        }
+      }
+      if (rowBands.length >= 3) {
+        const left = Math.min(...cluster.map((l) => l.left));
+        const top = Math.min(...cluster.map((l) => l.top));
+        const right = Math.max(...cluster.map((l) => l.right));
+        const bottom = Math.max(...cluster.map((l) => l.bottom));
+        zones.push({
+          x: clamp01(left - 0.004),
+          y: clamp01(top - 0.004),
+          width: clamp01(right - left + 0.008),
+          height: clamp01(bottom - top + 0.008),
+        });
+      }
+      cluster = [];
+    };
+
+    for (const line of group) {
+      const last = cluster[cluster.length - 1];
+      if (!last || line.top - last.bottom <= 0.035) {
+        cluster.push(line);
+      } else {
+        flushCluster();
+        cluster.push(line);
+      }
+    }
+    flushCluster();
+  }
+
+  return zones;
+}
+
+function isInsideAnyZone(line: VisualLine, zones: NormalizedRect[]): boolean {
+  const midX = (line.left + line.right) / 2;
+  const midY = (line.top + line.bottom) / 2;
+  return zones.some(
+    (z) =>
+      midX >= z.x &&
+      midX <= z.x + z.width &&
+      midY >= z.y &&
+      midY <= z.y + z.height,
+  );
+}
+
 function isEquationOrTableLine(line: VisualLine): boolean {
   if (line.totalChars === 0) return true;
-  // Dense math font / math symbols indicate an isolated formula line.
-  if (line.mathChars / line.totalChars >= 0.42 && line.text.length < 140) {
+  if (CAPTION_RE.test(line.text)) return false;
+
+  // Keep prose lines that merely contain inline math (e.g. "with λa = 0.1").
+  // Only skip standalone displayed equations dominated by math glyphs/fonts.
+  const alphaWords = line.text.match(/[A-Za-z]{3,}/g) ?? [];
+  const mathRatio = line.mathChars / line.totalChars;
+  if (mathRatio >= 0.58 && alphaWords.length <= 2) {
     return true;
   }
-  // 3+ disjoint short spans on the same baseline are almost always table cells
-  // or diagram annotations rather than body paragraphs.
+  if (line.mathChars >= 4 && alphaWords.length === 0) {
+    return true;
+  }
+
+  // 3+ disjoint cells on the same baseline within the same column => table row.
   const width = line.right - line.left;
-  if (line.baselinePeers >= 3 && width < 0.32 && !CAPTION_RE.test(line.text)) {
+  if (line.baselinePeers >= 3 && width < 0.34) {
     return true;
   }
+
   return false;
 }
 
-function sortLinesReadingOrder(lines: VisualLine[]): VisualLine[] {
-  const leftOnly = lines.filter((line) => line.right <= 0.525);
-  const rightOnly = lines.filter((line) => line.left >= 0.475);
-  const isTwoColumn =
-    leftOnly.length >= 4 &&
-    rightOnly.length >= 4 &&
-    leftOnly.length + rightOnly.length >= lines.length * 0.45;
-
-  if (!isTwoColumn) {
+function sortLinesReadingOrder(
+  lines: VisualLine[],
+  gutterX: number | null,
+): VisualLine[] {
+  if (gutterX === null) {
     return [...lines].sort((a, b) => a.top - b.top || a.left - b.left);
   }
 
@@ -368,9 +559,10 @@ function sortLinesReadingOrder(lines: VisualLine[]): VisualLine[] {
   };
 
   for (const line of byTop) {
-    if (line.right <= 0.525) {
+    const col = columnOf(line.left, line.right, gutterX);
+    if (col === 'left') {
       leftBand.push(line);
-    } else if (line.left >= 0.475) {
+    } else if (col === 'right') {
       rightBand.push(line);
     } else {
       flushBand();
@@ -400,12 +592,13 @@ interface ParagraphDraft {
 function mergeLinesIntoParagraphs(
   lines: VisualLine[],
   medianFont: number,
+  gutterX: number | null,
 ): ParagraphDraft[] {
   const drafts: ParagraphDraft[] = [];
 
   for (const line of lines) {
     const prev = drafts[drafts.length - 1];
-    if (prev && shouldMergeLine(prev, line, medianFont)) {
+    if (prev && shouldMergeLine(prev, line, medianFont, gutterX)) {
       prev.text = joinLinesText(prev.text, line.text);
       prev.left = Math.min(prev.left, line.left);
       prev.right = Math.max(prev.right, line.right);
@@ -419,7 +612,8 @@ function mergeLinesIntoParagraphs(
       prev.lineRects.push(lineToRect(line));
       prev.boldChars += line.boldChars;
       prev.totalChars += line.totalChars;
-      prev.isBold = prev.totalChars > 0 && prev.boldChars / prev.totalChars >= 0.6;
+      prev.isBold =
+        prev.totalChars > 0 && prev.boldChars / prev.totalChars >= 0.6;
     } else {
       const isBold =
         line.totalChars > 0 && line.boldChars / line.totalChars >= 0.6;
@@ -448,13 +642,21 @@ function shouldMergeLine(
   prev: ParagraphDraft,
   line: VisualLine,
   medianFont: number,
+  gutterX: number | null,
 ): boolean {
+  // Never merge across column boundaries.
+  if (gutterX !== null) {
+    const prevCol = columnOf(prev.left, prev.right, gutterX);
+    const lineCol = columnOf(line.left, line.right, gutterX);
+    if (prevCol !== lineCol) return false;
+  }
+
   const maxFont = Math.max(prev.fontHeight, line.fontHeight);
   const fontRatio = line.fontHeight / Math.max(0.001, prev.fontHeight);
   if (fontRatio < 0.84 || fontRatio > 1.2) return false;
 
   const verticalGap = line.top - prev.lastLineBottom;
-  if (verticalGap < -maxFont * 0.35 || verticalGap > maxFont * 0.85) {
+  if (verticalGap < -maxFont * 0.35 || verticalGap > maxFont * 0.8) {
     return false;
   }
 
@@ -462,7 +664,7 @@ function shouldMergeLine(
   const overlapRight = Math.min(prev.right, line.right);
   if (overlapRight <= overlapLeft) return false;
 
-  if (Math.abs(line.left - prev.left) > 0.065) return false;
+  if (Math.abs(line.left - prev.left) > 0.06) return false;
 
   if (HEADING_RE.test(line.text) || CAPTION_RE.test(line.text)) return false;
 
@@ -474,10 +676,10 @@ function shouldMergeLine(
     return false;
   }
 
+  // First-line indent starting a new paragraph (even after a short 1-line paragraph).
   if (
-    line.left - prev.left > 0.012 &&
-    /[.?!:"]$/.test(prev.text.trim()) &&
-    prev.lineCount >= 2
+    line.left - prev.left > 0.01 &&
+    /[.?!:"]$/.test(prev.text.trim())
   ) {
     return false;
   }

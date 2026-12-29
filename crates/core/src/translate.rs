@@ -74,7 +74,7 @@ pub struct PageTranslation {
 }
 
 impl PageTranslation {
-    pub const PROMPT_VERSION: &'static str = "v2";
+    pub const PROMPT_VERSION: &'static str = "v3";
     pub const FAST_MODEL: &'static str = "google-gtx";
 
     /// Language- and engine-isolated prompt version used for SQLite cache keying.
@@ -83,10 +83,10 @@ impl PageTranslation {
         engine: PageTranslationEngine,
     ) -> &'static str {
         match (engine, language) {
-            (PageTranslationEngine::Fast, OutputLanguage::Zh) => "fast-v1",
-            (PageTranslationEngine::Fast, OutputLanguage::En) => "fast-v1-en",
+            (PageTranslationEngine::Fast, OutputLanguage::Zh) => "fast-v2",
+            (PageTranslationEngine::Fast, OutputLanguage::En) => "fast-v2-en",
             (PageTranslationEngine::Llm, OutputLanguage::Zh) => Self::PROMPT_VERSION,
-            (PageTranslationEngine::Llm, OutputLanguage::En) => "v2-en",
+            (PageTranslationEngine::Llm, OutputLanguage::En) => "v3-en",
         }
     }
 }

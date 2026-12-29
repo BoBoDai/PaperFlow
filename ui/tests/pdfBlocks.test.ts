@@ -121,4 +121,51 @@ describe('buildPdfTextBlocks', () => {
     assert.equal(boldHeading.kind, 'heading');
     assert.equal(boldHeading.isBold, true);
   });
+
+  it('never bridges narrow IEEE two-column gutters (~0.024) and keeps multi-row tables untouched', () => {
+    const raw: RawPdfTextItem[] = [];
+    // Simulate a dense IEEE two-column page with a narrow gutter between x=0.488 and x=0.512 (gap=0.024).
+    for (let i = 0; i < 6; i += 1) {
+      const y = 0.12 + i * 0.015;
+      raw.push(
+        item(0.06, y, 0.25, y + 0.011, 'The tracking reward balances', 0.011),
+        item(0.256, y, 0.488, y + 0.011, 'torque and velocity terms.', 0.011),
+      );
+      // Right column starts at 0.512 — only 0.024 across the gutter!
+      raw.push(
+        item(0.512, y, 0.72, y + 0.011, 'With the scale fixed instead,', 0.011),
+        item(0.726, y, 0.94, y + 0.011, 'candidates separate cleanly.', 0.011),
+      );
+    }
+
+    // Add a 4-row table inside the right column (x=0.512..0.94).
+    const tableRows = [
+      ['knee', '2', '200', '250', '6.59'],
+      ['hip pitch', '2', '200', '200', '2.3'],
+      ['hip roll', '2', '200', '90', '0.0052'],
+      ['hip yaw', '2', '120', '90', '0.307'],
+    ];
+    tableRows.forEach((cols, r) => {
+      const y = 0.3 + r * 0.015;
+      raw.push(
+        item(0.512, y, 0.59, y + 0.01, cols[0]!, 0.01),
+        item(0.62, y, 0.65, y + 0.01, cols[1]!, 0.01),
+        item(0.68, y, 0.73, y + 0.01, cols[2]!, 0.01),
+        item(0.76, y, 0.81, y + 0.01, cols[3]!, 0.01),
+        item(0.85, y, 0.91, y + 0.01, cols[4]!, 0.01),
+      );
+    });
+
+    const blocks = buildPdfTextBlocks(raw);
+    assert.equal(blocks.length, 2);
+
+    // Block 1 must stay strictly inside the left column; Block 2 strictly in the right column.
+    assert.ok(blocks[0]!.x + blocks[0]!.width <= 0.495);
+    assert.ok(blocks[1]!.x >= 0.505);
+    // Zero table labels ("hip pitch", "knee") may leak into translatable blocks.
+    for (const block of blocks) {
+      assert.equal(block.text.includes('hip pitch'), false);
+      assert.equal(block.text.includes('knee'), false);
+    }
+  });
 });

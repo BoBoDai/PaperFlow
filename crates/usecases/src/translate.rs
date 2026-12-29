@@ -312,7 +312,7 @@ mod page_tests {
             .await
             .unwrap();
         assert_eq!(streamed, vec![1, 2]);
-        assert_eq!(fast_res.prompt_version, "fast-v1");
+        assert_eq!(fast_res.prompt_version, "fast-v2");
         assert_eq!(fast_res.model, PageTranslation::FAST_MODEL);
         assert_eq!(*fast.calls.lock().unwrap(), 1);
 
@@ -344,7 +344,7 @@ mod page_tests {
             .unwrap();
 
         assert_eq!(llm_res.blocks.len(), 3);
-        assert_eq!(llm_res.prompt_version, "v2-en");
+        assert_eq!(llm_res.prompt_version, "v3-en");
         assert_eq!(*app.llm.batch_sizes.lock().unwrap(), vec![1, 1, 1]);
     }
 }
