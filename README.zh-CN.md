@@ -55,16 +55,18 @@
 
 ## 下载与安装
 
-### macOS（Homebrew 推荐）
+### macOS（一行命令安装）
 
 ```bash
-brew install --cask --no-quarantine bobodai/tap/paperflow
+curl -fsSL https://raw.githubusercontent.com/BoBoDai/PaperFlow/main/install.sh | sh
 ```
+
+自动识别 Apple Silicon / Intel 芯片，下载最新 Release 并安装到 `/Applications/PaperFlow.app`，装完可直接双击打开，不触发浏览器隔离拦截。
 
 ### 直接下载安装包（[GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases)）
 
 - **macOS（Apple Silicon / Intel）**：下载对应 `.dmg`，将 `PaperFlow.app` 拖入「应用程序」。
-  - 当前安装包为 ad-hoc 签名（暂未经过 Apple 公证），macOS Sequoia (15+) 从浏览器下载后可能提示「已损坏，无法打开」，在终端清除隔离属性即可正常打开：
+  - 当前安装包为 ad-hoc 签名（暂未经过 Apple 公证），通过浏览器下载后 macOS Sequoia (15+) 可能提示「已损坏，无法打开」，在终端清除隔离属性即可正常打开：
     ```bash
     xattr -dr com.apple.quarantine /Applications/PaperFlow.app
     ```
