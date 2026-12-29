@@ -55,14 +55,20 @@ Deep-reading papers usually means juggling five tabs: browsing arXiv/HF Daily, c
 
 ## Download & Install
 
-Download the latest installer from [GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases):
+### macOS (Homebrew — Recommended)
 
-- **macOS (Apple Silicon / Intel)**: Download `.dmg` and drag `PaperFlow.app` into **Applications**.
-  - Builds are currently ad-hoc signed (unnotarized). On first launch, right-click `PaperFlow.app` → **Open**, or run:
+```bash
+brew install --cask --no-quarantine bobodai/tap/paperflow
+```
+
+### Direct Installers ([GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases))
+
+- **macOS (Apple Silicon / Intel)**: Download `PaperFlow_0.2.0_aarch64.dmg` or `PaperFlow_0.2.0_x64.dmg` and drag `PaperFlow.app` into **Applications**.
+  - Builds are currently ad-hoc signed (not yet Apple-notarized). On macOS Sequoia (15+), Gatekeeper may say *"PaperFlow is damaged and can't be opened"* until you clear the browser quarantine attribute:
     ```bash
     xattr -dr com.apple.quarantine /Applications/PaperFlow.app
     ```
-- **Windows / Linux**: CI builds `.msi` / `.exe` / `.AppImage` / `.deb`. On Windows, click *More info → Run anyway* if SmartScreen prompts for an unsigned binary. macOS is currently the primary verified platform—feedback and bug reports on Windows/Linux are very welcome!
+- **Windows / Linux**: Download `.exe` / `.msi` / `.AppImage` / `.deb` / `.rpm`. On Windows, click *More info → Run anyway* if SmartScreen prompts for an unsigned binary. macOS is currently the primary verified platform—feedback and bug reports on Windows/Linux are very welcome!
 
 > **Note on Fast (Free) PDF Translation**: The built-in key-free translator uses public translation endpoints with batching and multi-source fallback on a best-effort basis. For maximum terminology accuracy and reliability, configure an OpenAI-compatible API or a local CLI provider in Settings.
 

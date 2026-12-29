@@ -55,14 +55,20 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases) 下载对应平台安装包：
+### macOS（Homebrew 推荐）
 
-- **macOS（Apple Silicon / Intel）**：下载 `.dmg`，将 `PaperFlow.app` 拖入「应用程序」。
-  - 当前安装包为 ad-hoc 签名（未经过 Apple 公证），首次打开请右键应用 → **打开**，或在终端执行：
+```bash
+brew install --cask --no-quarantine bobodai/tap/paperflow
+```
+
+### 直接下载安装包（[GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases)）
+
+- **macOS（Apple Silicon / Intel）**：下载对应 `.dmg`，将 `PaperFlow.app` 拖入「应用程序」。
+  - 当前安装包为 ad-hoc 签名（暂未经过 Apple 公证），macOS Sequoia (15+) 从浏览器下载后可能提示「已损坏，无法打开」，在终端清除隔离属性即可正常打开：
     ```bash
     xattr -dr com.apple.quarantine /Applications/PaperFlow.app
     ```
-- **Windows / Linux**：CI 自动构建 `.msi` / `.exe` / `.AppImage` / `.deb`。Windows 未签名安装包首次运行如遇 SmartScreen 提示，点击「更多信息 → 仍要运行」。目前主力实测环境为 macOS，欢迎 Windows / Linux 用户提 Issue 反馈体验。
+- **Windows / Linux**：提供 `.exe` / `.msi` / `.AppImage` / `.deb` / `.rpm`。Windows 未签名安装包首次运行如遇 SmartScreen 提示，点击「更多信息 → 仍要运行」。目前主力实测环境为 macOS，欢迎 Windows / Linux 用户提 Issue 反馈体验。
 
 > **关于免费极速翻译的说明**：内置「极速（免 Key）」通道使用公开免鉴权翻译接口并做批量节流与多源兜底，适合快速通读，但不保证不受上游网络波动或限流影响；如需最高术语精度与稳定性，建议在设置中配置任意 LLM API 或本地 CLI。
 
