@@ -36,7 +36,7 @@ impl ProviderProfileId {
             "minimax" => Self::MiniMax,
             "claude_cli" | "claude" => Self::ClaudeCli,
             "codex_cli" | "codex" => Self::CodexCli,
-            "gemini_cli" | "gemini" => Self::GeminiCli,
+            "gemini_cli" | "gemini" | "agy" | "agy_cli" => Self::GeminiCli,
             _ => Self::Custom,
         }
     }
@@ -87,8 +87,8 @@ impl ProviderProfileId {
                 default_model: "",
             },
             Self::GeminiCli => ProviderDefaults {
-                label: "Gemini CLI（本地）",
-                base_url: "gemini",
+                label: "Antigravity CLI / agy（本地）",
+                base_url: "agy",
                 default_model: "",
             },
         }

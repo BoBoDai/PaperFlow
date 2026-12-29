@@ -30,7 +30,9 @@ pub use profiles::{
 
 // Re-export internals for the unit tests in `llm/tests.rs`.
 #[cfg(test)]
-pub(crate) use cli::{CliStreamParser, build_cli_args, format_messages_for_cli};
+pub(crate) use cli::{
+    CliStreamParser, build_cli_args, format_messages_for_cli, parse_agy_models_output,
+};
 #[cfg(test)]
 pub(crate) use client::build_chat_body;
 #[cfg(test)]

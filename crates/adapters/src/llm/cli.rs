@@ -1,8 +1,9 @@
-//! Local CLI LLM backend (`claude`, `codex`, `gemini`).
+//! Local CLI LLM backend (`claude`, `codex`, `agy`).
 //!
 //! Spawns non-interactive CLI subprocesses inside an isolated empty sandbox
-//! directory with tool execution disabled so untrusted paper text cannot
-//! trigger shell commands or file modifications via prompt injection.
+//! directory with tool execution disabled or restricted so untrusted paper
+//! text cannot trigger shell commands or file modifications via prompt
+//! injection.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -22,12 +23,8 @@ use super::profiles::ProviderProfileId;
 const MAX_CLI_STDOUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CLI_STDERR_BYTES: usize = 64 * 1024;
 
-const GEMINI_DISABLE_TOOLS_POLICY: &str = r#"[[rule]]
-name = "paperflow-disable-all-tools"
-toolName = "*"
-decision = "deny"
-priority = 1000
-"#;
+const AGY_SAFE_SETTINGS_JSON: &str =
+    r#"{"agentMode":"default","permissions":{"deny":["command(*)","write_file(*)"]}}"#;
 
 const CLI_PURE_TEXT_GUARD: &str = "Important: Do not call any tools, shell commands, web requests, or file operations. Reply directly with text only.";
 
@@ -79,28 +76,31 @@ pub(crate) fn resolve_cli_binary(
     ))
 }
 
-/// Curated model aliases for each local CLI profile.
-pub(crate) fn cli_suggested_models(
+/// Discover or list available models for each local CLI profile.
+pub(crate) async fn cli_suggested_models(
     config: &LlmConfig,
 ) -> std::result::Result<LlmModelList, LlmEndpointError> {
-    resolve_cli_binary(&config.base_url, config.provider)
+    let binary = resolve_cli_binary(&config.base_url, config.provider)
         .map_err(|message| cli_endpoint_error(LlmErrorKind::MissingConfig, message))?;
 
     let models: Vec<String> = match config.provider {
-        ProviderProfileId::ClaudeCli => vec![
-            "sonnet".into(),
-            "opus".into(),
-            "haiku".into(),
-        ],
-        ProviderProfileId::CodexCli => vec![
-            "gpt-5.4".into(),
-            "gpt-5.3-codex".into(),
-            "o3".into(),
-        ],
-        ProviderProfileId::GeminiCli => vec![
-            "gemini-2.5-pro".into(),
-            "gemini-2.5-flash".into(),
-        ],
+        ProviderProfileId::ClaudeCli => vec!["sonnet".into(), "opus".into(), "haiku".into()],
+        ProviderProfileId::CodexCli => {
+            vec!["gpt-5.4".into(), "gpt-5.3-codex".into(), "o3".into()]
+        }
+        ProviderProfileId::GeminiCli => {
+            let discovered = fetch_agy_models(&binary).await;
+            if discovered.is_empty() {
+                vec![
+                    "gemini-4-neon-high".into(),
+                    "gemini-4-carbon-high".into(),
+                    "gemini-helium-high".into(),
+                    "gemini-helium-low".into(),
+                ]
+            } else {
+                discovered
+            }
+        }
         _ => Vec::new(),
     };
 
@@ -108,6 +108,57 @@ pub(crate) fn cli_suggested_models(
         models,
         request_id: None,
     })
+}
+
+async fn fetch_agy_models(binary: &Path) -> Vec<String> {
+    let mut command = Command::new(binary);
+    command
+        .arg("models")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .env("PATH", enriched_path(binary))
+        .env("NO_COLOR", "1");
+
+    let Ok(output) = tokio::time::timeout(Duration::from_secs(15), command.output()).await else {
+        return Vec::new();
+    };
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+
+    parse_agy_models_output(&String::from_utf8_lossy(&output.stdout))
+}
+
+pub(crate) fn parse_agy_models_output(raw: &str) -> Vec<String> {
+    let mut models = Vec::new();
+    let mut seen = HashSet::new();
+
+    for line in raw.lines() {
+        // Spinner frames use `\r` on the first line before the first model entry.
+        let segment = line.rsplit('\r').next().unwrap_or(line).trim();
+        let Some(token) = segment.split_whitespace().next() else {
+            continue;
+        };
+        // Model IDs are lowercase ASCII slugs such as `gemini-4-neon-high`.
+        if token.len() < 3
+            || !token
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+            || !token.contains('-')
+        {
+            continue;
+        }
+        if seen.insert(token.to_string()) {
+            models.push(token.to_string());
+        }
+    }
+
+    models
 }
 
 /// Probe a local CLI provider end-to-end (binary resolution + auth + model).
@@ -391,15 +442,17 @@ pub(crate) fn build_cli_args(
         }
         ProviderProfileId::GeminiCli => {
             args.extend([
+                "--input-format".to_string(),
+                "stream-json".to_string(),
                 "--output-format".to_string(),
                 "stream-json".to_string(),
-                "-e".to_string(),
-                "none".to_string(),
-                "-p".to_string(),
-                String::new(),
+                "--disable-slash-commands".to_string(),
+                "--sandbox".to_string(),
+                "--settings".to_string(),
+                AGY_SAFE_SETTINGS_JSON.to_string(),
             ]);
             if !model.is_empty() {
-                args.push("-m".to_string());
+                args.push("--model".to_string());
                 args.push(model.to_string());
             }
         }
@@ -463,7 +516,19 @@ pub(crate) fn format_messages_for_cli(
 
     match provider {
         ProviderProfileId::ClaudeCli => (system_prompt, conversation),
-        // Codex and Gemini receive system instructions inline over stdin.
+        ProviderProfileId::GeminiCli => {
+            let combined = format!(
+                "<system_instructions>\n{system_prompt}\n</system_instructions>\n\n{conversation}"
+            );
+            let mut envelope = serde_json::json!({
+                "event": "user",
+                "message": { "content": combined }
+            })
+            .to_string();
+            envelope.push('\n');
+            (String::new(), envelope)
+        }
+        // Codex receives system instructions inline over stdin.
         _ => {
             let combined = format!(
                 "<system_instructions>\n{system_prompt}\n</system_instructions>\n\n{conversation}"
@@ -659,6 +724,55 @@ impl CliStreamParser {
     }
 
     fn feed_gemini(&mut self, value: &serde_json::Value, on_delta: &mut dyn FnMut(String)) {
+        // Antigravity CLI (`agy --output-format stream-json`) emits `{ "event": ... }`.
+        if let Some(event) = value.get("event").and_then(|v| v.as_str()) {
+            match event {
+                "init" => {
+                    if let Some(model) = value.pointer("/init/model").and_then(|v| v.as_str()) {
+                        self.observed_model = Some(model.to_string());
+                    }
+                }
+                "step_update" => {
+                    if value
+                        .pointer("/step_update/step_type")
+                        .and_then(|v| v.as_str())
+                        == Some("agent_response")
+                        && let Some(delta) = value
+                            .pointer("/step_update/text_delta")
+                            .and_then(|v| v.as_str())
+                    {
+                        self.emit(delta, on_delta);
+                    }
+                }
+                "result" => {
+                    let status = value
+                        .pointer("/result/status")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if !status.is_empty() && !status.eq_ignore_ascii_case("SUCCESS") {
+                        let message = value
+                            .pointer("/result/error")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or("Antigravity CLI 返回错误");
+                        self.error = Some(message.to_string());
+                        return;
+                    }
+                    if self.accumulated.is_empty()
+                        && let Some(response) = value
+                            .pointer("/result/response")
+                            .and_then(|v| v.as_str())
+                        && !response.is_empty()
+                    {
+                        self.emit(response, on_delta);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // Also tolerate `@google/gemini-cli` JSONL format when invoked explicitly.
         let kind = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
         match kind {
             "init" => {
@@ -733,7 +847,7 @@ impl CliStreamParser {
     }
 }
 
-fn ensure_cli_sandbox(provider: ProviderProfileId) -> Result<PathBuf> {
+fn ensure_cli_sandbox(_provider: ProviderProfileId) -> Result<PathBuf> {
     let dir = std::env::temp_dir().join("paperflow-cli-sandbox");
     fs::create_dir_all(&dir)
         .map_err(|error| Error::Llm(format!("无法创建 CLI 隔离目录: {error}")))?;
@@ -742,17 +856,6 @@ fn ensure_cli_sandbox(provider: ProviderProfileId) -> Result<PathBuf> {
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-    }
-
-    if provider == ProviderProfileId::GeminiCli {
-        let policy_dir = dir.join(".gemini").join("policies");
-        fs::create_dir_all(&policy_dir)
-            .map_err(|error| Error::Llm(format!("无法创建 Gemini 策略目录: {error}")))?;
-        let policy_path = policy_dir.join("disable-tools.toml");
-        if !policy_path.exists() {
-            fs::write(&policy_path, GEMINI_DISABLE_TOOLS_POLICY)
-                .map_err(|error| Error::Llm(format!("无法写入 Gemini 禁用工具策略: {error}")))?;
-        }
     }
 
     Ok(dir)

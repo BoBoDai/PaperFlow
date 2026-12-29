@@ -119,7 +119,7 @@ impl OpenAiCompatibleClient {
         config: &LlmConfig,
     ) -> std::result::Result<LlmModelList, LlmEndpointError> {
         if config.is_cli() {
-            return cli_suggested_models(config);
+            return cli_suggested_models(config).await;
         }
 
         let base_url = normalize_base_url(&config.base_url).map_err(LlmEndpointError::missing)?;

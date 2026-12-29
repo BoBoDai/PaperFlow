@@ -579,11 +579,18 @@ fn cli_args_disable_tools_and_enforce_sandbox_across_providers() {
     assert!(!codex.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
     assert!(!codex.contains(&"workspace-write".to_string()));
 
-    let gemini = build_cli_args(ProviderProfileId::GeminiCli, "gemini-2.5-pro", "", sandbox);
-    assert!(gemini.windows(2).any(|w| w == ["--output-format", "stream-json"]));
-    assert!(gemini.windows(2).any(|w| w == ["-e", "none"]));
-    assert!(gemini.windows(2).any(|w| w == ["-m", "gemini-2.5-pro"]));
-    assert!(!gemini.contains(&"--yolo".to_string()));
+    let agy = build_cli_args(
+        ProviderProfileId::GeminiCli,
+        "gemini-4-neon-high",
+        "",
+        sandbox,
+    );
+    assert!(agy.windows(2).any(|w| w == ["--input-format", "stream-json"]));
+    assert!(agy.windows(2).any(|w| w == ["--output-format", "stream-json"]));
+    assert!(agy.contains(&"--disable-slash-commands".to_string()));
+    assert!(agy.contains(&"--sandbox".to_string()));
+    assert!(agy.windows(2).any(|w| w == ["--model", "gemini-4-neon-high"]));
+    assert!(!agy.contains(&"--dangerously-skip-permissions".to_string()));
 }
 
 #[test]
@@ -657,36 +664,44 @@ fn cli_stream_parser_extracts_codex_updates_without_duplication() {
 }
 
 #[test]
-fn cli_stream_parser_extracts_gemini_deltas_and_errors() {
+fn cli_stream_parser_extracts_agy_deltas_errors_and_model_list() {
     let mut parser = CliStreamParser::new(ProviderProfileId::GeminiCli);
     let mut deltas = Vec::new();
     let mut collect = |chunk: String| deltas.push(chunk);
 
     parser.feed_line(
-        r#"{"type":"init","model":"gemini-2.5-pro"}"#,
+        r#"{"event":"init","conversation_id":"c1","init":{"model":"gemini-helium-low","cwd":"/tmp"}}"#,
         &mut collect,
     );
     parser.feed_line(
-        r#"{"type":"message","role":"assistant","content":"一句话：","delta":true}"#,
+        r#"{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"一句话："}}"#,
         &mut collect,
     );
     parser.feed_line(
-        r#"{"type":"message","role":"assistant","content":"测试摘要","delta":true}"#,
+        r#"{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"测试摘要"}}"#,
         &mut collect,
     );
-    parser.feed_line(r#"{"type":"result","status":"success"}"#, &mut collect);
+    parser.feed_line(
+        r#"{"event":"result","result":{"status":"SUCCESS","response":"一句话：测试摘要"}}"#,
+        &mut collect,
+    );
 
-    assert_eq!(parser.observed_model.as_deref(), Some("gemini-2.5-pro"));
+    assert_eq!(parser.observed_model.as_deref(), Some("gemini-helium-low"));
     let final_text = parser.finish(&mut collect);
     assert_eq!(final_text, "一句话：测试摘要");
     assert_eq!(deltas, vec!["一句话：", "测试摘要"]);
 
     let mut failed = CliStreamParser::new(ProviderProfileId::GeminiCli);
     failed.feed_line(
-        r#"{"type":"result","status":"error","error":{"message":"quota exceeded"}}"#,
+        r#"{"event":"result","result":{"status":"ERROR","error":"authentication required"}}"#,
         &mut |_| {},
     );
-    assert_eq!(failed.error.as_deref(), Some("quota exceeded"));
+    assert_eq!(failed.error.as_deref(), Some("authentication required"));
+
+    let models = parse_agy_models_output(
+        "\r⠋ Fetching...\rgemini-4-neon-high            Gemini Neon (High)\ngemini-helium-low             Gemini Helium (Low)\n",
+    );
+    assert_eq!(models, vec!["gemini-4-neon-high", "gemini-helium-low"]);
 }
 
 #[test]

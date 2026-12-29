@@ -672,7 +672,7 @@ fn saves_reloads_and_probes_local_cli_providers_without_api_key_or_model() {
     );
     assert_eq!(saved.providers[1].provider, ProviderProfileId::CodexCli);
     assert_eq!(saved.providers[2].provider, ProviderProfileId::GeminiCli);
-    assert_eq!(saved.providers[2].base_url, "gemini");
+    assert_eq!(saved.providers[2].base_url, "agy");
 
     let active = manager.shared().read().unwrap().clone();
     assert!(active.is_cli());

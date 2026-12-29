@@ -164,7 +164,7 @@ fn infer_provider(raw: Option<&str>, base_url: &str, model: &str) -> ProviderPro
             "minimax" => ProviderProfileId::MiniMax,
             "claude_cli" | "claude" => ProviderProfileId::ClaudeCli,
             "codex_cli" | "codex" => ProviderProfileId::CodexCli,
-            "gemini_cli" | "gemini" => ProviderProfileId::GeminiCli,
+            "gemini_cli" | "gemini" | "agy" | "agy_cli" => ProviderProfileId::GeminiCli,
             "openai" => match base_url_host(base_url).as_deref() {
                 Some("api.openai.com") => ProviderProfileId::OpenAi,
                 Some("api.deepseek.com") => ProviderProfileId::DeepSeek,
