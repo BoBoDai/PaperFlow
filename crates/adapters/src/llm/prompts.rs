@@ -1,6 +1,8 @@
 //! Prompt construction for summaries, translation, Q&A, and critical review.
 
-use paperflow_core::{OutputLanguage, Paper, PersonaId, QaRequest, QaScope};
+use paperflow_core::{
+    OutputLanguage, Paper, PersonaId, QaRequest, QaScope, TranslateBlockInput,
+};
 
 const MAX_PROMPT_AUTHORS: usize = 12;
 const SUMMARY_ABSTRACT_CHAR_LIMIT: usize = 12_000;
@@ -108,6 +110,40 @@ Keep technical terms, model names, dataset names, and acronyms accurate.
 Preserve formulas, numbers, citations, and paragraph breaks.
 If the text is already English, return it unchanged.
 Output only the translation. Do not explain, summarize, or add markdown fences."#;
+
+const PAGE_BLOCKS_SYSTEM_PROMPT_ZH: &str = r#"You are a professional academic translator performing in-place PDF page translation.
+You receive a JSON object {"blocks": [{"id": 1, "text": "..."}, ...]} containing text blocks extracted from one page of a research paper.
+Translate each block's "text" into concise, natural Simplified Chinese suitable for displaying in-place over the original PDF column.
+Rules:
+- Keep technical terms, model names, dataset names, variables, math symbols, citations (e.g. [12], Fig. 2, Eq. 3), and URLs accurate.
+- Keep each translation roughly concise so it fits comfortably within the original paragraph box.
+- Preserve every block "id" exactly. If a block is already Simplified Chinese or pure symbols/references, keep it concise or unchanged.
+- Reply with valid JSON only, in this exact shape: {"blocks": [{"id": 1, "text": "..."}]}
+- Do not include markdown fences, comments, or any text outside the JSON object."#;
+
+const PAGE_BLOCKS_SYSTEM_PROMPT_EN: &str = r#"You are a professional academic translator performing in-place PDF page translation.
+You receive a JSON object {"blocks": [{"id": 1, "text": "..."}, ...]} containing text blocks extracted from one page of a research paper.
+Translate each block's "text" into concise, clear academic English suitable for displaying in-place over the original PDF column.
+Rules:
+- Keep technical terms, model names, dataset names, variables, math symbols, citations (e.g. [12], Fig. 2, Eq. 3), and URLs accurate.
+- Preserve every block "id" exactly. If a block is already English or pure symbols/references, return it unchanged.
+- Reply with valid JSON only, in this exact shape: {"blocks": [{"id": 1, "text": "..."}]}
+- Do not include markdown fences, comments, or any text outside the JSON object."#;
+
+pub(crate) fn translate_blocks_messages(
+    blocks: &[TranslateBlockInput],
+    language: OutputLanguage,
+) -> Vec<serde_json::Value> {
+    let system = match language {
+        OutputLanguage::Zh => PAGE_BLOCKS_SYSTEM_PROMPT_ZH,
+        OutputLanguage::En => PAGE_BLOCKS_SYSTEM_PROMPT_EN,
+    };
+    let payload = serde_json::json!({ "blocks": blocks });
+    vec![
+        serde_json::json!({ "role": "system", "content": system }),
+        serde_json::json!({ "role": "user", "content": payload.to_string() }),
+    ]
+}
 
 pub(crate) fn translate_messages(
     text: &str,

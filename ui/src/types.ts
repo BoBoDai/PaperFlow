@@ -273,6 +273,35 @@ export interface Translation {
   truncated: boolean;
 }
 
+/** 对应 `paperflow_core::TranslateBlockInput` */
+export interface TranslateBlockInput {
+  id: number;
+  text: string;
+}
+
+/** 对应 `paperflow_core::TranslatedBlock` */
+export interface TranslatedBlock {
+  id: number;
+  text: string;
+}
+
+/** 对应 `paperflow_core::TranslatePageRequest` */
+export interface TranslatePageRequest {
+  paper_id: string;
+  page: number;
+  blocks: TranslateBlockInput[];
+  language?: OutputLanguage;
+}
+
+/** 对应 `paperflow_core::PageTranslation` */
+export interface PageTranslation {
+  paper_id: string;
+  page: number;
+  blocks: TranslatedBlock[];
+  model: string;
+  prompt_version: string;
+}
+
 export type PersonaId = 'rigor' | 'repro' | 'insight';
 export type Stance = 'support' | 'borderline' | 'oppose';
 export type ReviewContext = 'abstract' | 'full_text';

@@ -20,7 +20,7 @@ import { PDF_DOCUMENT_OPTIONS, pdfjs } from '../lib/pdfjs';
 import { extractFullText, extractPage } from '../lib/pdfText';
 import type { Paper, Summary } from '../types';
 import AiPanel, { type AiPanelTab } from './AiPanel';
-import PdfPane from './PdfPane';
+import PdfPane, { type PdfJumpRequest } from './PdfPane';
 
 interface ReaderViewProps {
   paper: Paper;
@@ -119,7 +119,15 @@ export default function ReaderView({
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [page, setPage] = useState(1);
+  const [jumpRequest, setJumpRequest] = useState<PdfJumpRequest | null>(null);
   const [scale, setScale] = useState(1);
+  const jumpSeqRef = useRef(0);
+
+  const jumpToPage = useCallback((target: number) => {
+    setPage(target);
+    jumpSeqRef.current += 1;
+    setJumpRequest({ page: target, seq: jumpSeqRef.current });
+  }, []);
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectionText, setSelectionText] = useState('');
@@ -145,6 +153,7 @@ export default function ReaderView({
     setDoc(null);
     setNumPages(0);
     setPage(1);
+    setJumpRequest(null);
     setScale(1);
     setSelectionText('');
     setOutline([]);
@@ -187,9 +196,7 @@ export default function ReaderView({
           return;
         }
 
-        setDoc(loaded);
-        setNumPages(loaded.numPages);
-
+        let initialPage = 1;
         if (isTauri()) {
           try {
             const savedPage = await getPaperProgress(paper.id);
@@ -199,13 +206,21 @@ export default function ReaderView({
               savedPage >= 1 &&
               savedPage <= loaded.numPages
             ) {
-              setPage(savedPage);
+              initialPage = savedPage;
             }
           } catch {
             // Reading progress restoration is best-effort.
           }
         }
         if (cancelled) return;
+
+        setDoc(loaded);
+        setNumPages(loaded.numPages);
+        setPage(initialPage);
+        if (initialPage > 1) {
+          jumpSeqRef.current += 1;
+          setJumpRequest({ page: initialPage, seq: jumpSeqRef.current });
+        }
         progressLoadedRef.current = true;
         setStatus('ready');
 
@@ -329,13 +344,13 @@ export default function ReaderView({
         }
 
         if (targetPage && targetPage >= 1 && targetPage <= numPages) {
-          setPage(targetPage);
+          jumpToPage(targetPage);
         }
       } catch {
         // Ignore broken PDF outline destinations.
       }
     },
-    [doc, numPages],
+    [doc, numPages, jumpToPage],
   );
 
   useEffect(() => {
@@ -492,11 +507,14 @@ export default function ReaderView({
           )}
           {doc && (
             <PdfPane
+              paperId={paper.id}
               doc={doc}
               numPages={numPages}
               page={page}
+              jumpRequest={jumpRequest}
               scale={scale}
               onPageChange={setPage}
+              onJumpToPage={jumpToPage}
               onScaleChange={setScale}
               onSelectionChange={setSelectionText}
               onPageText={handlePageText}
@@ -545,7 +563,7 @@ export default function ReaderView({
             pdfFailed={status === 'error'}
             selectionText={selectionText}
             onClearSelection={clearSelection}
-            onJumpToPage={setPage}
+            onJumpToPage={jumpToPage}
             getPageText={getPageText}
             getFullText={getFullText}
           />

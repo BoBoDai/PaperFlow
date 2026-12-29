@@ -1,91 +1,95 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useI18n } from '../hooks/useI18n';
-import { pdfjs } from '../lib/pdfjs';
-import { extractPageText } from '../lib/pdfText';
-import { ipcErrorMessage } from '../lib/ipcError';
+import {
+  usePageTranslation,
+  type PdfViewMode,
+} from '../hooks/usePageTranslation';
+import PdfPageCanvas from './PdfPageCanvas';
+
+export interface PdfJumpRequest {
+  page: number;
+  seq: number;
+}
 
 interface PdfPaneProps {
+  paperId: string;
   doc: PDFDocumentProxy;
   numPages: number;
   page: number;
+  jumpRequest: PdfJumpRequest | null;
   scale: number;
   onPageChange: (page: number) => void;
+  onJumpToPage: (page: number) => void;
   onScaleChange: (scale: number) => void;
   onSelectionChange: (text: string) => void;
   onPageText: (page: number, text: string) => void;
   getPageText: (page: number) => Promise<string>;
 }
 
+const MIN_SCALE = 0.45;
+const MAX_SCALE = 2.5;
+const SCALE_STEP = 0.15;
+const MAX_SEARCH_PAGES = 150;
+const RENDER_BUFFER_PAGES = 2;
+const DEFAULT_BASE_WIDTH = 612;
+const DEFAULT_BASE_HEIGHT = 792;
+
 interface SearchHit {
   page: number;
   count: number;
 }
 
-const MIN_SCALE = 0.6;
-const MAX_SCALE = 2.5;
-const SCALE_STEP = 0.15;
-const MAX_SEARCH_PAGES = 400;
-
-function clampScale(scale: number): number {
-  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+function clampScale(value: number): number {
+  return Math.round(Math.min(MAX_SCALE, Math.max(MIN_SCALE, value)) * 100) / 100;
 }
 
-function countOccurrences(haystack: string, needleLower: string): number {
-  if (!needleLower) return 0;
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
   const lower = haystack.toLowerCase();
+  const target = needle.toLowerCase();
   let count = 0;
-  let offset = 0;
-  while (true) {
-    const idx = lower.indexOf(needleLower, offset);
-    if (idx === -1) break;
+  let pos = 0;
+  while ((pos = lower.indexOf(target, pos)) !== -1) {
     count += 1;
-    offset = idx + needleLower.length;
+    pos += target.length;
   }
   return count;
 }
 
-function applyTextHighlights(container: HTMLDivElement | null, query: string) {
-  if (!container) return;
-  const needle = query.trim().toLowerCase();
-  const spans = container.querySelectorAll('span');
-  for (const span of spans) {
-    if (needle && (span.textContent ?? '').toLowerCase().includes(needle)) {
-      span.style.backgroundColor = 'rgba(250, 204, 21, 0.38)';
-      span.style.borderRadius = '2px';
-    } else {
-      span.style.backgroundColor = '';
-      span.style.borderRadius = '';
-    }
-  }
-}
-
 export default function PdfPane({
+  paperId,
   doc,
   numPages,
   page,
+  jumpRequest,
   scale,
   onPageChange,
+  onJumpToPage,
   onScaleChange,
   onSelectionChange,
   onPageText,
   getPageText,
 }: PdfPaneProps) {
-  const { t } = useI18n();
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const textLayerRef = useRef<HTMLDivElement | null>(null);
-  const pageRef = useRef<HTMLDivElement | null>(null);
+  const { locale, t } = useI18n();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const basePageWidthRef = useRef<number | null>(null);
-  const renderTaskRef = useRef<RenderTask | null>(null);
+  const pageSlotRefs = useRef(new Map<number, HTMLDivElement>());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchRequestRef = useRef(0);
-  const activeSearchQueryRef = useRef('');
+  const programmaticScrollUntilRef = useRef(0);
+  const scrollRafRef = useRef<number | null>(null);
+  const currentPageRef = useRef(page);
+  currentPageRef.current = page;
 
   const [pageInput, setPageInput] = useState(String(page));
-  const [rendering, setRendering] = useState(true);
-  const [renderError, setRenderError] = useState<string | null>(null);
+  const [pageDims, setPageDims] = useState<
+    Record<number, { width: number; height: number }>
+  >({});
+  const [defaultDims, setDefaultDims] = useState({
+    width: DEFAULT_BASE_WIDTH,
+    height: DEFAULT_BASE_HEIGHT,
+  });
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -94,136 +98,125 @@ export default function PdfPane({
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [searchHitIndex, setSearchHitIndex] = useState(0);
 
+  const translation = usePageTranslation(
+    paperId,
+    doc,
+    numPages,
+    page,
+    locale,
+  );
+
+  // Measure page 1 dimensions immediately so placeholder heights match the real PDF.
+  useEffect(() => {
+    let cancelled = false;
+    setPageDims({});
+    void doc
+      .getPage(1)
+      .then((firstPage) => {
+        if (cancelled) return;
+        const vp = firstPage.getViewport({ scale: 1 });
+        setDefaultDims({ width: vp.width, height: vp.height });
+        setPageDims({ 1: { width: vp.width, height: vp.height } });
+      })
+      .catch(() => {
+        // Keep US Letter defaults if page 1 measurement fails.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [doc]);
+
   useEffect(() => {
     setPageInput(String(page));
   }, [page]);
 
-  // Reset search state when switching PDF documents.
-  useEffect(() => {
-    searchRequestRef.current += 1;
-    setSearchOpen(false);
-    setSearchQuery('');
-    setActiveSearchQuery('');
-    setSearchHits([]);
-    setSearchHitIndex(0);
-    setSearchBusy(false);
-  }, [doc]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let textLayer: InstanceType<typeof pdfjs.TextLayer> | null = null;
-    let loadedPage: Awaited<ReturnType<PDFDocumentProxy['getPage']>> | null =
-      null;
-
-    setRendering(true);
-    setRenderError(null);
-
-    void (async () => {
-      try {
-        const previousTask = renderTaskRef.current;
-        if (previousTask) {
-          previousTask.cancel();
-          await previousTask.promise.catch(() => {});
-          if (renderTaskRef.current === previousTask) {
-            renderTaskRef.current = null;
-          }
-        }
-        if (cancelled) return;
-
-        const pdfPage = await doc.getPage(page);
-        loadedPage = pdfPage;
-        if (cancelled) return;
-
-        const baseViewport = pdfPage.getViewport({ scale: 1 });
-        basePageWidthRef.current = baseViewport.width;
-        const viewport = pdfPage.getViewport({ scale });
-        const canvas = canvasRef.current;
-        const layer = textLayerRef.current;
-        if (!canvas || !layer) return;
-
-        const ratio = window.devicePixelRatio || 1;
-        canvas.width = Math.floor(viewport.width * ratio);
-        canvas.height = Math.floor(viewport.height * ratio);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error(t.pdfCanvasError);
-
-        const renderTask = pdfPage.render({
-          canvas,
-          canvasContext: context,
-          viewport,
-          ...(ratio !== 1
-            ? { transform: [ratio, 0, 0, ratio, 0, 0] }
-            : {}),
-        });
-        renderTaskRef.current = renderTask;
-        await renderTask.promise;
-
-        if (cancelled) return;
-
-        const textContent = await pdfPage.getTextContent();
-        if (cancelled) return;
-
-        layer.replaceChildren();
-        layer.style.setProperty('--scale-factor', String(scale));
-        layer.style.setProperty('--total-scale-factor', String(scale));
-        textLayer = new pdfjs.TextLayer({
-          textContentSource: textContent,
-          container: layer,
-          viewport,
-        });
-        await textLayer.render();
-        if (cancelled) return;
-
-        applyTextHighlights(layer, activeSearchQueryRef.current);
-
-        onPageText(
-          page,
-          extractPageText(
-            textContent.items as unknown as Array<{
-              str?: string;
-              hasEOL?: boolean;
-            }>,
-          ),
-        );
-      } catch (error: unknown) {
-        if (cancelled) return;
+  const handlePageMeasured = useCallback(
+    (pageNumber: number, width: number, height: number) => {
+      setPageDims((current) => {
+        const existing = current[pageNumber];
         if (
-          error instanceof Error &&
-          error.name === 'RenderingCancelledException'
+          existing &&
+          Math.abs(existing.width - width) < 0.5 &&
+          Math.abs(existing.height - height) < 0.5
         ) {
-          return;
+          return current;
         }
-        setRenderError(ipcErrorMessage(error));
-      } finally {
-        if (!cancelled) setRendering(false);
+        return { ...current, [pageNumber]: { width, height } };
+      });
+    },
+    [],
+  );
+
+  const scrollToPageSlot = useCallback((targetPage: number, instant = false) => {
+    const container = scrollContainerRef.current;
+    const slot = pageSlotRefs.current.get(targetPage);
+    if (!container || !slot) return;
+    programmaticScrollUntilRef.current = Date.now() + 450;
+    const top = Math.max(0, slot.offsetTop - 16);
+    container.scrollTo({
+      top,
+      behavior: instant ? 'auto' : 'smooth',
+    });
+  }, []);
+
+  // Respond to explicit page jumps (toolbar buttons, page input, outline, notes, restored progress).
+  useEffect(() => {
+    if (!jumpRequest) return;
+    const target = Math.min(numPages, Math.max(1, jumpRequest.page));
+    const raf = window.requestAnimationFrame(() => {
+      scrollToPageSlot(target, true);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [jumpRequest, numPages, scrollToPageSlot]);
+
+  // Track which page is centered/most visible during continuous scrolling.
+  const handleScroll = useCallback(() => {
+    if (Date.now() < programmaticScrollUntilRef.current) return;
+    if (scrollRafRef.current !== null) return;
+
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const container = scrollContainerRef.current;
+      if (!container) return;
+
+      const anchorY = container.scrollTop + container.clientHeight * 0.28;
+      let bestPage = currentPageRef.current;
+      let bestDist = Number.POSITIVE_INFINITY;
+
+      for (let p = 1; p <= numPages; p += 1) {
+        const slot = pageSlotRefs.current.get(p);
+        if (!slot) continue;
+        const top = slot.offsetTop;
+        const bottom = top + slot.offsetHeight;
+        if (anchorY >= top && anchorY <= bottom) {
+          bestPage = p;
+          break;
+        }
+        const dist = Math.min(Math.abs(anchorY - top), Math.abs(anchorY - bottom));
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestPage = p;
+        }
       }
-    })();
 
+      if (bestPage !== currentPageRef.current) {
+        onPageChange(bestPage);
+      }
+    });
+  }, [numPages, onPageChange]);
+
+  useEffect(() => {
     return () => {
-      cancelled = true;
-      renderTaskRef.current?.cancel();
-      textLayer?.cancel();
-      loadedPage?.cleanup();
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
     };
-  }, [doc, page, scale, onPageText]);
-
-  // Re-apply highlights in place without re-rendering the PDF canvas.
-  useEffect(() => {
-    activeSearchQueryRef.current = activeSearchQuery;
-    applyTextHighlights(textLayerRef.current, activeSearchQuery);
-  }, [activeSearchQuery]);
-
-  useEffect(() => {
-    onSelectionChange('');
-    window.getSelection()?.removeAllRanges();
-  }, [page, scale, onSelectionChange]);
+  }, []);
 
   const closeSearch = useCallback(() => {
     searchRequestRef.current += 1;
     setSearchOpen(false);
+    setSearchQuery('');
     setActiveSearchQuery('');
     setSearchHits([]);
     setSearchHitIndex(0);
@@ -232,21 +225,18 @@ export default function PdfPane({
 
   const runSearch = useCallback(
     async (raw: string) => {
-      const trimmed = raw.trim();
+      const needle = raw.trim();
       const requestId = ++searchRequestRef.current;
+      setActiveSearchQuery(needle);
 
-      if (!trimmed) {
-        setActiveSearchQuery('');
+      if (!needle) {
         setSearchHits([]);
         setSearchHitIndex(0);
         setSearchBusy(false);
         return;
       }
 
-      setActiveSearchQuery(trimmed);
       setSearchBusy(true);
-
-      const needle = trimmed.toLowerCase();
       const hits: SearchHit[] = [];
       const limit = Math.min(numPages, MAX_SEARCH_PAGES);
 
@@ -271,18 +261,20 @@ export default function PdfPane({
           setSearchHitIndex(nextIdx);
           const targetHit = hits[nextIdx];
           if (targetHit && targetHit.page !== page) {
-            onPageChange(targetHit.page);
+            onJumpToPage(targetHit.page);
           }
         } else {
           setSearchHitIndex(0);
         }
+      } catch {
+        // Ignore transient extraction failures during PDF search.
       } finally {
         if (requestId === searchRequestRef.current) {
           setSearchBusy(false);
         }
       }
     },
-    [numPages, getPageText, page, onPageChange],
+    [numPages, getPageText, page, onJumpToPage],
   );
 
   const stepSearch = useCallback(
@@ -292,9 +284,9 @@ export default function PdfPane({
         (searchHitIndex + delta + searchHits.length) % searchHits.length;
       setSearchHitIndex(nextIndex);
       const hit = searchHits[nextIndex];
-      if (hit) onPageChange(hit.page);
+      if (hit) onJumpToPage(hit.page);
     },
-    [searchHits, searchHitIndex, onPageChange],
+    [searchHits, searchHitIndex, onJumpToPage],
   );
 
   useEffect(() => {
@@ -322,6 +314,7 @@ export default function PdfPane({
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
+          target.getAttribute('role') === 'separator' ||
           target.isContentEditable)
       ) {
         return;
@@ -344,12 +337,12 @@ export default function PdfPane({
       if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
         if (page > 1) {
           event.preventDefault();
-          onPageChange(page - 1);
+          onJumpToPage(page - 1);
         }
       } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
         if (page < numPages) {
           event.preventDefault();
-          onPageChange(page + 1);
+          onJumpToPage(page + 1);
         }
       }
     };
@@ -357,57 +350,91 @@ export default function PdfPane({
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () =>
       window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [page, numPages, scale, searchOpen, closeSearch, onPageChange, onScaleChange]);
+  }, [
+    page,
+    numPages,
+    scale,
+    searchOpen,
+    closeSearch,
+    onJumpToPage,
+    onScaleChange,
+  ]);
 
-  const fitWidth = () => {
-    const container = scrollContainerRef.current;
-    const baseWidth = basePageWidthRef.current;
-    if (!container || !baseWidth) return;
-    const available = Math.max(240, container.clientWidth - 32);
-    onScaleChange(clampScale(available / baseWidth));
+  const fitWidthForMode = useCallback(
+    (mode: PdfViewMode) => {
+      const container = scrollContainerRef.current;
+      const baseWidth = pageDims[page]?.width ?? defaultDims.width;
+      if (!container || !baseWidth) return;
+      const padding = mode === 'bilingual' ? 48 : 32;
+      const columns = mode === 'bilingual' ? 2 : 1;
+      const available = Math.max(240, (container.clientWidth - padding) / columns);
+      onScaleChange(clampScale(available / baseWidth));
+    },
+    [page, pageDims, defaultDims.width, onScaleChange],
+  );
+
+  const switchViewMode = (nextMode: PdfViewMode) => {
+    translation.setViewMode(nextMode);
+    if (nextMode === 'bilingual') {
+      const container = scrollContainerRef.current;
+      const baseWidth = pageDims[page]?.width ?? defaultDims.width;
+      if (container && baseWidth * scale * 2 + 48 > container.clientWidth) {
+        fitWidthForMode('bilingual');
+      }
+    }
   };
 
   const commitPageInput = () => {
     const value = Number(pageInput);
     if (Number.isInteger(value) && value >= 1 && value <= numPages) {
-      onPageChange(value);
+      onJumpToPage(value);
     } else {
       setPageInput(String(page));
     }
   };
 
-  const handleSelection = () => {
-    const selection = window.getSelection();
-    const range =
-      selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-    const text = selection?.toString().replace(/\s+/g, ' ').trim() ?? '';
+  const handleSelection = useCallback(
+    (container: HTMLElement | null) => {
+      const selection = window.getSelection();
+      const range =
+        selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+      const text = selection?.toString().replace(/\s+/g, ' ').trim() ?? '';
 
-    if (
-      !text ||
-      !range ||
-      !pageRef.current?.contains(range.commonAncestorContainer)
-    ) {
-      onSelectionChange('');
-      return;
-    }
+      if (
+        !text ||
+        !range ||
+        !container?.contains(range.commonAncestorContainer)
+      ) {
+        onSelectionChange('');
+        return;
+      }
 
-    onSelectionChange(text.slice(0, 20_000));
-  };
+      onSelectionChange(text.slice(0, 20_000));
+    },
+    [onSelectionChange],
+  );
+
+  const pageNumbers = useMemo(
+    () => Array.from({ length: numPages }, (_, idx) => idx + 1),
+    [numPages],
+  );
 
   const totalMatches = searchHits.reduce((sum, hit) => sum + hit.count, 0);
+  const isTranslatingAny =
+    translation.translatingAll || translation.translatingPages.size > 0;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2 text-xs">
         <button
           className="shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
-          onClick={() => onPageChange(page - 1)}
+          onClick={() => onJumpToPage(page - 1)}
           disabled={page <= 1}
         >
           {t.prevPage}
         </button>
         <input
-          className="w-[48px] shrink-0 rounded-md border border-border bg-bg px-1.5 py-1 text-center text-fg outline-none focus:border-accent"
+          className="w-[46px] shrink-0 rounded-md border border-border bg-bg px-1.5 py-1 text-center text-fg outline-none focus:border-accent"
           value={pageInput}
           onChange={(event) =>
             setPageInput(event.target.value.replace(/[^\d]/g, ''))
@@ -423,11 +450,73 @@ export default function PdfPane({
         </span>
         <button
           className="shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
-          onClick={() => onPageChange(page + 1)}
+          onClick={() => onJumpToPage(page + 1)}
           disabled={page >= numPages}
         >
           {t.nextPage}
         </button>
+
+        <div className="mx-1 flex shrink-0 items-center overflow-hidden rounded-md border border-border">
+          {(
+            [
+              ['original', t.pdfModeOriginal],
+              ['overlay', t.pdfModeOverlay],
+              ['bilingual', t.pdfModeBilingual],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              className={`whitespace-nowrap px-2.5 py-1 text-xs transition-colors ${
+                translation.viewMode === mode
+                  ? 'bg-accent font-medium text-white'
+                  : 'text-fg-dim hover:bg-bg-hover hover:text-fg'
+              }`}
+              onClick={() => switchViewMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {isTranslatingAny ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="whitespace-nowrap text-[11.5px] text-accent">
+              {t.translateAllProgress(translation.translatedCount, numPages)}
+            </span>
+            <button
+              className="shrink-0 whitespace-nowrap rounded-md border border-danger px-2 py-1 text-xs text-danger hover:bg-danger/10"
+              onClick={translation.stopTranslation}
+            >
+              {t.stop}
+            </button>
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {translation.translatedCount < numPages ? (
+              <button
+                className="shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+                onClick={() => void translation.translateAll()}
+              >
+                {t.translateAllPages}
+                {translation.translatedCount > 0
+                  ? ` (${translation.translatedCount}/${numPages})`
+                  : ''}
+              </button>
+            ) : (
+              <span className="whitespace-nowrap text-[11.5px] text-ok">
+                {t.translatedPagesBadge(translation.translatedCount, numPages)}
+              </span>
+            )}
+            {translation.viewMode !== 'original' && (
+              <button
+                className="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+                onClick={() => void translation.translatePage(page, true)}
+              >
+                {t.retranslatePageBtn}
+              </button>
+            )}
+          </div>
+        )}
 
         <span className="flex-1" />
 
@@ -451,7 +540,7 @@ export default function PdfPane({
         </button>
 
         <button
-          className="shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+          className="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
           onClick={() => onScaleChange(clampScale(scale - SCALE_STEP))}
           disabled={scale <= MIN_SCALE}
           aria-label={t.zoomOutAria}
@@ -459,14 +548,14 @@ export default function PdfPane({
           −
         </button>
         <button
-          className="shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+          className="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
           onClick={() => onScaleChange(1)}
           title={t.resetZoomTitle}
         >
           {Math.round(scale * 100)}%
         </button>
         <button
-          className="shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+          className="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
           onClick={() => onScaleChange(clampScale(scale + SCALE_STEP))}
           disabled={scale >= MAX_SCALE}
           aria-label={t.zoomInAria}
@@ -475,12 +564,24 @@ export default function PdfPane({
         </button>
         <button
           className="shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
-          onClick={fitWidth}
+          onClick={() => fitWidthForMode(translation.viewMode)}
           title={t.fitWidthTitle}
         >
           {t.fitWidth}
         </button>
       </div>
+
+      {translation.error && (
+        <div className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-lg border border-danger px-3 py-1.5 text-xs text-danger">
+          <span className="min-w-0 flex-1 truncate">{translation.error}</span>
+          <button
+            className="shrink-0 rounded border border-danger px-2 py-0.5 text-[11px] hover:bg-danger/10"
+            onClick={() => void translation.translatePage(page, true)}
+          >
+            {t.retry}
+          </button>
+        </div>
+      )}
 
       {searchOpen && (
         <div className="flex items-center gap-2 border-b border-border bg-bg-raised px-3 py-1.5 text-xs">
@@ -506,7 +607,7 @@ export default function PdfPane({
             spellCheck={false}
           />
           <button
-            className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+            className="shrink-0 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
             onClick={() => void runSearch(searchQuery)}
             disabled={searchBusy || !searchQuery.trim()}
           >
@@ -524,7 +625,7 @@ export default function PdfPane({
             </span>
           )}
           <button
-            className="rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+            className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
             onClick={() => stepSearch(-1)}
             disabled={searchHits.length === 0}
             aria-label={t.prevMatchAria}
@@ -532,7 +633,7 @@ export default function PdfPane({
             ↑
           </button>
           <button
-            className="rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+            className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
             onClick={() => stepSearch(1)}
             disabled={searchHits.length === 0}
             aria-label={t.nextMatchAria}
@@ -540,7 +641,7 @@ export default function PdfPane({
             ↓
           </button>
           <button
-            className="rounded-md px-1.5 py-1 text-fg-dim hover:bg-bg-hover hover:text-fg"
+            className="shrink-0 rounded-md px-1.5 py-1 text-fg-dim hover:bg-bg-hover hover:text-fg"
             onClick={closeSearch}
             aria-label={t.closeFindAria}
           >
@@ -549,30 +650,85 @@ export default function PdfPane({
         </div>
       )}
 
-      {renderError && (
-        <div className="mx-3 my-2 rounded-lg border border-danger px-3 py-2 text-[12.5px] text-danger">
-          {renderError}
-        </div>
-      )}
-
       <div
         ref={scrollContainerRef}
-        className="flex flex-1 items-start justify-center overflow-auto bg-bg-hover p-4"
-        onMouseUp={handleSelection}
-        onKeyUp={handleSelection}
+        onScroll={handleScroll}
+        className="flex flex-1 flex-col items-center gap-4 overflow-auto bg-bg-hover p-4"
       >
-        <div
-          className="relative flex-none bg-white shadow-[0_6px_24px_rgba(0,0,0,0.45)]"
-          ref={pageRef}
-        >
-          <canvas ref={canvasRef} className="block" />
-          <div ref={textLayerRef} className="textLayer" />
-          {rendering && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[rgba(18,20,26,0.35)] text-xs text-fg">
-              {t.rendering}
+        {pageNumbers.map((pageNumber) => {
+          const dims = pageDims[pageNumber] ?? defaultDims;
+          const active = Math.abs(pageNumber - page) <= RENDER_BUFFER_PAGES;
+          const isTranslatingPage = translation.translatingPages.has(pageNumber);
+          const blocks = translation.blocksByPage[pageNumber];
+          const translatedMap = translation.translationsByPage[pageNumber];
+
+          return (
+            <div
+              key={pageNumber}
+              ref={(node) => {
+                if (node) {
+                  pageSlotRefs.current.set(pageNumber, node);
+                } else {
+                  pageSlotRefs.current.delete(pageNumber);
+                }
+              }}
+              className="flex shrink-0 flex-col items-center gap-1"
+            >
+              {translation.viewMode === 'bilingual' ? (
+                <div className="flex items-start gap-3">
+                  <PdfPageCanvas
+                    doc={doc}
+                    pageNumber={pageNumber}
+                    scale={scale}
+                    active={active}
+                    placeholderWidth={dims.width}
+                    placeholderHeight={dims.height}
+                    searchQuery={activeSearchQuery}
+                    showOverlay={false}
+                    translating={false}
+                    onPageText={onPageText}
+                    onPageMeasured={handlePageMeasured}
+                    onSelection={handleSelection}
+                  />
+                  <PdfPageCanvas
+                    doc={doc}
+                    pageNumber={pageNumber}
+                    scale={scale}
+                    active={active}
+                    placeholderWidth={dims.width}
+                    placeholderHeight={dims.height}
+                    searchQuery=""
+                    showOverlay={true}
+                    blocks={blocks}
+                    translatedMap={translatedMap}
+                    translating={isTranslatingPage}
+                    onSelection={handleSelection}
+                  />
+                </div>
+              ) : (
+                <PdfPageCanvas
+                  doc={doc}
+                  pageNumber={pageNumber}
+                  scale={scale}
+                  active={active}
+                  placeholderWidth={dims.width}
+                  placeholderHeight={dims.height}
+                  searchQuery={activeSearchQuery}
+                  showOverlay={translation.viewMode === 'overlay'}
+                  blocks={blocks}
+                  translatedMap={translatedMap}
+                  translating={isTranslatingPage}
+                  onPageText={onPageText}
+                  onPageMeasured={handlePageMeasured}
+                  onSelection={handleSelection}
+                />
+              )}
+              <span className="text-[11px] text-fg-dim/70">
+                {t.pdfPageBadge(pageNumber)}
+              </span>
             </div>
-          )}
-        </div>
+          );
+        })}
       </div>
     </div>
   );

@@ -107,6 +107,10 @@ describe('i18n dictionaries and negative guards', () => {
       en.citationsSummaryMeta(128, 34),
       en.citingPapersTab(15),
       en.referencedPapersTab(12),
+      en.translateAllProgress(3, 12),
+      en.translatedPagesBadge(12, 12),
+      en.translatingPageNotice(4),
+      en.pdfPageBadge(4),
       formatHealthMessage('paperflow 0.1.0 就绪', 'en'),
     ];
 

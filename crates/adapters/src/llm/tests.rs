@@ -783,3 +783,30 @@ fn english_summary_prompt_and_parser_isolate_prompt_version() {
             .contains("Simplified Chinese")
     );
 }
+
+#[test]
+fn parses_translated_blocks_across_formats_and_rejects_invalid_output() {
+    let wrapped = r#"<think>checking terms</think>
+```json
+{"blocks": [{"id": 2, "text": "第二段"}, {"id": 1, "text": "第一段"}, {"id": 99, "text": "ignored"}]}
+```"#;
+    let parsed = parse_translated_blocks(wrapped, &[1, 2]).expect("wrapped JSON should parse");
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].id, 1);
+    assert_eq!(parsed[0].text, "第一段");
+    assert_eq!(parsed[1].id, 2);
+    assert_eq!(parsed[1].text, "第二段");
+
+    let bare = r#"[{"id": 1, "text": "Title translated"}]"#;
+    let parsed_bare = parse_translated_blocks(bare, &[1]).expect("bare array should parse");
+    assert_eq!(parsed_bare[0].text, "Title translated");
+
+    assert!(matches!(
+        parse_translated_blocks("not json", &[1]),
+        Err(Error::InvalidLlmOutput(_))
+    ));
+    assert!(matches!(
+        parse_translated_blocks(r#"{"blocks": [{"id": 9, "text": "mismatch"}]}"#, &[1]),
+        Err(Error::InvalidLlmOutput(_))
+    ));
+}

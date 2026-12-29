@@ -1,8 +1,8 @@
 //! Response parsing and structural validation.
 
 use paperflow_core::{
-    Answer, Error, OutputLanguage, PersonaId, PersonaReview, Result, Stance, Summary, Translation,
-    contains_cjk,
+    Answer, Error, OutputLanguage, PersonaId, PersonaReview, Result, Stance, Summary,
+    TranslatedBlock, Translation, contains_cjk,
 };
 use serde::Deserialize;
 
@@ -33,6 +33,77 @@ pub(crate) fn parse_translation(content: &str, model: &str) -> Result<Translatio
         prompt_version: Translation::PROMPT_VERSION.into(),
         truncated: false,
     })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum TranslatedBlocksPayload {
+    Wrapped { blocks: Vec<TranslatedBlock> },
+    Bare(Vec<TranslatedBlock>),
+}
+
+/// Parse and structurally validate JSON block translations returned by an LLM.
+pub(crate) fn parse_translated_blocks(
+    content: &str,
+    expected_ids: &[usize],
+) -> Result<Vec<TranslatedBlock>> {
+    let stripped = strip_think_block(content).trim();
+    let json_text = strip_code_fence(stripped);
+    if json_text.is_empty() {
+        return Err(Error::InvalidLlmOutput(
+            "page block translation is empty".into(),
+        ));
+    }
+
+    let parsed: TranslatedBlocksPayload = serde_json::from_str(json_text).map_err(|e| {
+        Error::InvalidLlmOutput(format!("invalid page block translation JSON: {e}"))
+    })?;
+
+    let raw_blocks = match parsed {
+        TranslatedBlocksPayload::Wrapped { blocks } => blocks,
+        TranslatedBlocksPayload::Bare(blocks) => blocks,
+    };
+
+    let expected_set: std::collections::HashSet<usize> = expected_ids.iter().copied().collect();
+    let mut by_id = std::collections::HashMap::new();
+    for block in raw_blocks {
+        if !expected_set.contains(&block.id) {
+            continue;
+        }
+        let text = block.text.trim().to_string();
+        if !text.is_empty() {
+            by_id.insert(block.id, text);
+        }
+    }
+
+    if by_id.is_empty() {
+        return Err(Error::InvalidLlmOutput(
+            "page block translation returned no valid blocks".into(),
+        ));
+    }
+
+    let mut ordered = Vec::with_capacity(by_id.len());
+    for &id in expected_ids {
+        if let Some(text) = by_id.remove(&id) {
+            ordered.push(TranslatedBlock { id, text });
+        }
+    }
+
+    Ok(ordered)
+}
+
+fn strip_code_fence(text: &str) -> &str {
+    let trimmed = text.trim();
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        let after_lang = rest
+            .find('\n')
+            .map(|idx| &rest[idx + 1..])
+            .unwrap_or(rest);
+        if let Some(inner) = after_lang.strip_suffix("```") {
+            return inner.trim();
+        }
+    }
+    trimmed
 }
 
 #[derive(Debug, Deserialize)]

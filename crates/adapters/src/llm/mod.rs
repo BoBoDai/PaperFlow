@@ -18,7 +18,7 @@ mod tests;
 
 use paperflow_core::{
     Answer, OutputLanguage, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary,
-    Translation,
+    TranslateBlockInput, TranslatedBlock, Translation,
 };
 
 pub use client::OpenAiCompatibleClient;
@@ -41,7 +41,8 @@ pub(crate) use error::map_http_error;
 #[cfg(test)]
 pub(crate) use parsing::{
     parse_answer, parse_chat_content, parse_keywords, parse_models_response, parse_persona_review,
-    parse_summary_text, parse_summary_text_for, parse_translation, strip_think_block,
+    parse_summary_text, parse_summary_text_for, parse_translated_blocks, parse_translation,
+    strip_think_block,
 };
 #[cfg(test)]
 pub(crate) use prompts::{build_qa_messages, persona_review_messages, summary_messages};
@@ -92,4 +93,14 @@ pub trait ReviewProvider {
         context: Option<&str>,
         language: OutputLanguage,
     ) -> Result<PersonaReview>;
+}
+
+/// Structured page-block translation for in-place PDF overlay rendering.
+#[allow(async_fn_in_trait)]
+pub trait PageTranslationProvider {
+    async fn translate_blocks(
+        &self,
+        blocks: &[TranslateBlockInput],
+        language: OutputLanguage,
+    ) -> Result<(Vec<TranslatedBlock>, String)>;
 }

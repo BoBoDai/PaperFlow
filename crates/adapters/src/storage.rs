@@ -7,8 +7,8 @@ use std::sync::Mutex;
 
 use chrono::{DateTime, Utc};
 use paperflow_core::{
-    Error, LibraryFilter, LibraryPaper, Paper, PaperNote, PaperState, Result, ReviewContext,
-    ReviewResult, ReviewVerdict, Summary,
+    Error, LibraryFilter, LibraryPaper, PageTranslation, Paper, PaperNote, PaperState, Result,
+    ReviewContext, ReviewResult, ReviewVerdict, Summary,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -51,6 +51,19 @@ pub trait PaperStore: Send + Sync {
         prompt_version: &str,
     ) -> Result<Option<ReviewResult>>;
     fn put_cached_review(&self, review: &ReviewResult) -> Result<()>;
+    fn list_cached_page_translations(
+        &self,
+        paper_id: &str,
+        model: &str,
+        prompt_version: &str,
+    ) -> Result<Vec<PageTranslation>>;
+    fn put_cached_page_translation(&self, translation: &PageTranslation) -> Result<()>;
+    fn clear_cached_page_translations(
+        &self,
+        paper_id: &str,
+        model: &str,
+        prompt_version: &str,
+    ) -> Result<()>;
 }
 
 /// Thread-safe SQLite-backed library and cache store.
@@ -149,7 +162,17 @@ impl SqlitePaperStore {
              );
 
              CREATE INDEX IF NOT EXISTS idx_notes_paper_created
-                 ON notes (paper_id, created_at DESC);",
+                 ON notes (paper_id, created_at DESC);
+
+             CREATE TABLE IF NOT EXISTS page_translations (
+                 paper_id TEXT NOT NULL,
+                 page INTEGER NOT NULL,
+                 model TEXT NOT NULL,
+                 prompt_version TEXT NOT NULL,
+                 translation_json TEXT NOT NULL,
+                 created_at TEXT NOT NULL,
+                 PRIMARY KEY (paper_id, page, model, prompt_version)
+             );",
         )
         .map_err(|e| Error::Storage(format!("failed to initialize SQLite schema: {e}")))?;
 
@@ -566,6 +589,99 @@ impl SqlitePaperStore {
 
         Ok(())
     }
+
+    /// List all cached page translations for `(paper_id, model, prompt_version)` ordered by page.
+    pub fn list_cached_page_translations(
+        &self,
+        paper_id: &str,
+        model: &str,
+        prompt_version: &str,
+    ) -> Result<Vec<PageTranslation>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn
+            .prepare(
+                "SELECT translation_json FROM page_translations
+                 WHERE paper_id = ?1 AND model = ?2 AND prompt_version = ?3
+                 ORDER BY page ASC",
+            )
+            .map_err(|e| {
+                Error::Storage(format!("failed to prepare page translations query: {e}"))
+            })?;
+
+        let rows = stmt
+            .query_map(params![paper_id, model.trim(), prompt_version], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(|e| Error::Storage(format!("failed to query page translations: {e}")))?;
+
+        let mut results = Vec::new();
+        for row in rows {
+            let json = row.map_err(|e| {
+                Error::Storage(format!("failed to read page translation row: {e}"))
+            })?;
+            match serde_json::from_str::<PageTranslation>(&json) {
+                Ok(item) => results.push(item),
+                Err(error) => {
+                    tracing::warn!(%error, paper_id, "ignoring corrupt cached page translation");
+                }
+            }
+        }
+        Ok(results)
+    }
+
+    /// Persist a page translation for `(paper_id, page, model, prompt_version)`.
+    pub fn put_cached_page_translation(&self, translation: &PageTranslation) -> Result<()> {
+        let model = translation.model.trim();
+        if translation.paper_id.trim().is_empty()
+            || translation.page == 0
+            || model.is_empty()
+            || translation.blocks.is_empty()
+        {
+            return Ok(());
+        }
+
+        let json = serde_json::to_string(translation)
+            .map_err(|e| Error::Storage(format!("failed to serialize page translation: {e}")))?;
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT INTO page_translations
+                (paper_id, page, model, prompt_version, translation_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(paper_id, page, model, prompt_version)
+             DO UPDATE SET
+                translation_json = excluded.translation_json,
+                created_at = excluded.created_at",
+            params![
+                translation.paper_id,
+                translation.page as i64,
+                model,
+                translation.prompt_version,
+                json,
+                now
+            ],
+        )
+        .map_err(|e| Error::Storage(format!("failed to persist page translation cache: {e}")))?;
+
+        Ok(())
+    }
+
+    /// Clear cached page translations for `(paper_id, model, prompt_version)`.
+    pub fn clear_cached_page_translations(
+        &self,
+        paper_id: &str,
+        model: &str,
+        prompt_version: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "DELETE FROM page_translations
+             WHERE paper_id = ?1 AND model = ?2 AND prompt_version = ?3",
+            params![paper_id, model.trim(), prompt_version],
+        )
+        .map_err(|e| Error::Storage(format!("failed to clear page translation cache: {e}")))?;
+        Ok(())
+    }
 }
 
 impl PaperStore for SqlitePaperStore {
@@ -641,6 +757,28 @@ impl PaperStore for SqlitePaperStore {
 
     fn put_cached_review(&self, review: &ReviewResult) -> Result<()> {
         Self::put_cached_review(self, review)
+    }
+
+    fn list_cached_page_translations(
+        &self,
+        paper_id: &str,
+        model: &str,
+        prompt_version: &str,
+    ) -> Result<Vec<PageTranslation>> {
+        Self::list_cached_page_translations(self, paper_id, model, prompt_version)
+    }
+
+    fn put_cached_page_translation(&self, translation: &PageTranslation) -> Result<()> {
+        Self::put_cached_page_translation(self, translation)
+    }
+
+    fn clear_cached_page_translations(
+        &self,
+        paper_id: &str,
+        model: &str,
+        prompt_version: &str,
+    ) -> Result<()> {
+        Self::clear_cached_page_translations(self, paper_id, model, prompt_version)
     }
 }
 
@@ -1001,5 +1139,82 @@ mod tests {
         let after_delete = store.list_notes(&p1.id).unwrap();
         assert_eq!(after_delete.len(), 1);
         assert_eq!(after_delete[0].id, n2.id);
+    }
+
+    #[test]
+    fn caches_and_isolates_page_translations_by_model_and_language() {
+        let store = SqlitePaperStore::open_in_memory().expect("store should open");
+        let p2 = paperflow_core::PageTranslation {
+            paper_id: "2612.22573".into(),
+            page: 2,
+            blocks: vec![paperflow_core::TranslatedBlock {
+                id: 1,
+                text: "第二页译文".into(),
+            }],
+            model: "deepseek-chat".into(),
+            prompt_version: paperflow_core::PageTranslation::prompt_version_for(
+                paperflow_core::OutputLanguage::Zh,
+            )
+            .into(),
+        };
+        let p1 = paperflow_core::PageTranslation {
+            paper_id: "2612.22573".into(),
+            page: 1,
+            blocks: vec![paperflow_core::TranslatedBlock {
+                id: 1,
+                text: "第一页译文".into(),
+            }],
+            model: "deepseek-chat".into(),
+            prompt_version: paperflow_core::PageTranslation::prompt_version_for(
+                paperflow_core::OutputLanguage::Zh,
+            )
+            .into(),
+        };
+
+        store.put_cached_page_translation(&p2).unwrap();
+        store.put_cached_page_translation(&p1).unwrap();
+
+        let listed = store
+            .list_cached_page_translations(
+                "2612.22573",
+                "deepseek-chat",
+                paperflow_core::PageTranslation::prompt_version_for(
+                    paperflow_core::OutputLanguage::Zh,
+                ),
+            )
+            .unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].page, 1);
+        assert_eq!(listed[1].page, 2);
+
+        // English cache key must remain isolated.
+        assert!(
+            store
+                .list_cached_page_translations(
+                    "2612.22573",
+                    "deepseek-chat",
+                    paperflow_core::PageTranslation::prompt_version_for(
+                        paperflow_core::OutputLanguage::En
+                    )
+                )
+                .unwrap()
+                .is_empty()
+        );
+
+        store
+            .clear_cached_page_translations(
+                "2612.22573",
+                "deepseek-chat",
+                paperflow_core::PageTranslation::prompt_version_for(
+                    paperflow_core::OutputLanguage::Zh,
+                ),
+            )
+            .unwrap();
+        assert!(
+            store
+                .list_cached_page_translations("2612.22573", "deepseek-chat", "v1")
+                .unwrap()
+                .is_empty()
+        );
     }
 }

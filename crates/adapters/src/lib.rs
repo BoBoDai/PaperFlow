@@ -19,7 +19,8 @@ pub use llm::{
     base_url_host, normalize_base_url, normalize_cli_command, provider_catalog,
     ConnectionTestResult, EffectiveCapabilities, LlmCompat, LlmConfig, LlmEndpointError,
     LlmErrorKind, LlmModelList, LlmProvider, MaxTokensField, OpenAiCompatibleClient,
-    ProviderProfileId, ProviderProfileInfo, ReviewProvider, ThinkingFormat, ThinkingMode,
+    PageTranslationProvider, ProviderProfileId, ProviderProfileInfo, ReviewProvider,
+    ThinkingFormat, ThinkingMode,
 };
 pub use openalex::{CitationLookup, OpenAlexHttpClient};
 pub use search::PaperSearch;

@@ -26,7 +26,10 @@ pub use review::{
     ReviewVerdict, Stance,
 };
 pub use summary::Summary;
-pub use translate::{TranslateRequest, Translation};
+pub use translate::{
+    PageTranslation, TranslateBlockInput, TranslatePageRequest, TranslateRequest, TranslatedBlock,
+    Translation,
+};
 
 /// Target output language for LLM-generated summaries, Q&A, reviews, and translations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]

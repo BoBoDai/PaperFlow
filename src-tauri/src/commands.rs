@@ -13,10 +13,10 @@ use paperflow_adapters::{
     provider_catalog,
 };
 use paperflow_core::{
-    CitationGraph, FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, Paper, PaperNote,
-    PaperState, QaRequest, QaResponse, ReviewContext, ReviewRequest, ReviewResult, SearchResponse,
-    Source, Summary, TranslateRequest, Translation, TrendingPeriod, TrendingResponse,
-    TrendingSource,
+    CitationGraph, FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, PageTranslation, Paper,
+    PaperNote, PaperState, QaRequest, QaResponse, ReviewContext, ReviewRequest, ReviewResult,
+    SearchResponse, Source, Summary, TranslatePageRequest, TranslateRequest, Translation,
+    TrendingPeriod, TrendingResponse, TrendingSource,
 };
 use tauri::State;
 
@@ -398,6 +398,89 @@ pub fn get_cached_review(
         .store
         .get_cached_review(&paper_id, context, &model, prompt_version)
         .map_err(to_ipc)
+}
+
+/// Return all cached page translations for the active model and target language.
+#[tauri::command]
+pub async fn get_cached_page_translations(
+    state: State<'_, AppState>,
+    paper_id: String,
+    language: Option<OutputLanguage>,
+) -> IpcResult<Vec<PageTranslation>> {
+    let model = state
+        .settings
+        .shared()
+        .read()
+        .map(|config| config.cache_model_key())
+        .unwrap_or_default();
+    if model.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let prompt_version = PageTranslation::prompt_version_for(language.unwrap_or_default());
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || {
+        store.list_cached_page_translations(&paper_id, &model, prompt_version)
+    })
+    .await
+    .map_err(|e| format!("cache query task failed: {e}"))?
+    .map_err(to_ipc)
+}
+
+/// Clear cached page translations for the active model and target language.
+#[tauri::command]
+pub async fn clear_cached_page_translations(
+    state: State<'_, AppState>,
+    paper_id: String,
+    language: Option<OutputLanguage>,
+) -> IpcResult<()> {
+    let model = state
+        .settings
+        .shared()
+        .read()
+        .map(|config| config.cache_model_key())
+        .unwrap_or_default();
+    if model.trim().is_empty() {
+        return Ok(());
+    }
+    let prompt_version = PageTranslation::prompt_version_for(language.unwrap_or_default());
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || {
+        store.clear_cached_page_translations(&paper_id, &model, prompt_version)
+    })
+    .await
+    .map_err(|e| format!("cache clear task failed: {e}"))?
+    .map_err(to_ipc)
+}
+
+/// Translate one PDF page's extracted text blocks in-place and persist the result in SQLite.
+#[tauri::command]
+pub async fn translate_pdf_page(
+    state: State<'_, AppState>,
+    request: TranslatePageRequest,
+    request_id: Option<String>,
+) -> IpcResult<PageTranslation> {
+    let app = state.app.clone();
+    let store = state.store.clone();
+    run_cancellable(&state.tasks, request_id, async move {
+        let translated = app.translate_page(request).await.map_err(to_ipc)?;
+        if !translated.blocks.is_empty() && !translated.model.trim().is_empty() {
+            let for_cache = translated.clone();
+            let cache_result =
+                tokio::task::spawn_blocking(move || store.put_cached_page_translation(&for_cache))
+                    .await;
+            match cache_result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, page = translated.page, "failed to cache page translation");
+                }
+                Err(error) => {
+                    tracing::warn!(%error, page = translated.page, "page translation cache task panicked");
+                }
+            }
+        }
+        Ok(translated)
+    })
+    .await
 }
 
 /// Download a PDF and return raw bytes (`ArrayBuffer` in the frontend).

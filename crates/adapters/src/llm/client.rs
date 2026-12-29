@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use paperflow_core::{
     Answer, Error, OutputLanguage, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary,
-    Translation,
+    TranslateBlockInput, TranslatedBlock, Translation,
 };
 
 use super::cli::{cli_suggested_models, cli_test_connection, run_cli_prompt};
@@ -17,15 +17,15 @@ use super::error::{
 };
 use super::parsing::{
     parse_answer, parse_chat_content, parse_keywords, parse_models_response, parse_persona_review,
-    parse_summary_text_for, parse_translation,
+    parse_summary_text_for, parse_translated_blocks, parse_translation,
 };
 use super::profiles::{ThinkingFormat, ThinkingMode};
 use super::prompts::{
     KEYWORDS_SYSTEM_PROMPT, build_qa_messages, persona_review_messages, summary_messages,
-    translate_messages,
+    translate_blocks_messages, translate_messages,
 };
 use super::streaming::{AnswerStream, StreamChunk, Utf8StreamDecoder, next_sse_event};
-use super::{LlmProvider, ReviewProvider};
+use super::{LlmProvider, PageTranslationProvider, ReviewProvider};
 
 use crate::search::read_bounded_text;
 
@@ -42,7 +42,7 @@ impl OpenAiCompatibleClient {
         let http = reqwest::Client::builder()
             .user_agent(concat!("PaperFlow/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(60))
+            .read_timeout(Duration::from_secs(180))
             .build()
             .map_err(|e| Error::Config(format!("failed to build LLM HTTP client: {e}")))?;
 
@@ -571,6 +571,37 @@ impl ReviewProvider for OpenAiCompatibleClient {
             .await?;
 
         parse_persona_review(&content, persona, &config.cache_model_key())
+    }
+}
+
+impl PageTranslationProvider for OpenAiCompatibleClient {
+    async fn translate_blocks(
+        &self,
+        blocks: &[TranslateBlockInput],
+        language: OutputLanguage,
+    ) -> Result<(Vec<TranslatedBlock>, String)> {
+        let config = self.current_config()?;
+        let model = config.cache_model_key();
+        let expected_ids: Vec<usize> = blocks.iter().map(|block| block.id).collect();
+        tracing::info!(
+            blocks = blocks.len(),
+            model = %model,
+            "translating PDF page blocks"
+        );
+
+        let content = self
+            .chat(
+                &config,
+                translate_blocks_messages(blocks, language),
+                8192,
+                Duration::from_secs(180),
+                true,
+                0.2,
+            )
+            .await?;
+
+        let translated = parse_translated_blocks(&content, &expected_ids)?;
+        Ok((translated, model))
     }
 }
 

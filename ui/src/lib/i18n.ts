@@ -184,6 +184,16 @@ export interface Messages {
   closeFindAria: string;
   rendering: string;
   pdfCanvasError: string;
+  pdfModeOriginal: string;
+  pdfModeOverlay: string;
+  pdfModeBilingual: string;
+  translateAllPages: string;
+  translateAllProgress: (done: number, total: number) => string;
+  translatedPagesBadge: (done: number, total: number) => string;
+  translatingPageNotice: (page: number) => string;
+  retranslatePageBtn: string;
+  clearPageTranslationsBtn: string;
+  pdfPageBadge: (page: number) => string;
 
   // AI Panel
   tabChat: string;
@@ -512,6 +522,16 @@ const zh: Messages = {
   closeFindAria: '关闭查找',
   rendering: '渲染中…',
   pdfCanvasError: '无法创建 PDF 画布',
+  pdfModeOriginal: '原文',
+  pdfModeOverlay: '原版译文',
+  pdfModeBilingual: '双语对照',
+  translateAllPages: '翻译全文',
+  translateAllProgress: (done, total) => `翻译中 ${done}/${total}`,
+  translatedPagesBadge: (done, total) => `已译 ${done}/${total} 页`,
+  translatingPageNotice: (page) => `正在翻译第 ${page} 页…`,
+  retranslatePageBtn: '重译本页',
+  clearPageTranslationsBtn: '清除译文缓存',
+  pdfPageBadge: (page) => `第 ${page} 页`,
 
   tabChat: '问答',
   tabSummary: '分析',
@@ -903,6 +923,16 @@ const en: Messages = {
   closeFindAria: 'Close find bar',
   rendering: 'Rendering…',
   pdfCanvasError: 'Failed to initialize PDF canvas',
+  pdfModeOriginal: 'Original',
+  pdfModeOverlay: 'Translated',
+  pdfModeBilingual: 'Bilingual',
+  translateAllPages: 'Translate all',
+  translateAllProgress: (done, total) => `Translating ${done}/${total}`,
+  translatedPagesBadge: (done, total) => `${done}/${total} translated`,
+  translatingPageNotice: (page) => `Translating p. ${page}…`,
+  retranslatePageBtn: 'Retranslate page',
+  clearPageTranslationsBtn: 'Clear translation cache',
+  pdfPageBadge: (page) => `Page ${page}`,
 
   tabChat: 'Q&A',
   tabSummary: 'Summary',

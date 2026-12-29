@@ -17,6 +17,7 @@ import type {
   LlmSettingsInput,
   LlmSettingsView,
   OutputLanguage,
+  PageTranslation,
   Paper,
   PaperNote,
   PaperState,
@@ -29,6 +30,7 @@ import type {
   SearchResponse,
   Source,
   Summary,
+  TranslatePageRequest,
   TranslateRequest,
   Translation,
   TrendingPeriod,
@@ -276,5 +278,35 @@ export async function getCachedReview(
     paperId,
     context,
     language,
+  });
+}
+
+export async function getCachedPageTranslations(
+  paperId: string,
+  language: OutputLanguage = 'zh',
+): Promise<PageTranslation[]> {
+  return invoke<PageTranslation[]>('get_cached_page_translations', {
+    paperId,
+    language,
+  });
+}
+
+export async function clearCachedPageTranslations(
+  paperId: string,
+  language: OutputLanguage = 'zh',
+): Promise<void> {
+  return invoke<void>('clear_cached_page_translations', {
+    paperId,
+    language,
+  });
+}
+
+export async function translatePdfPage(
+  request: TranslatePageRequest,
+  requestId?: string,
+): Promise<PageTranslation> {
+  return invoke<PageTranslation>('translate_pdf_page', {
+    request,
+    requestId: requestId ?? null,
   });
 }

@@ -171,6 +171,9 @@ pub fn run() {
             commands::list_library,
             commands::get_cached_summary,
             commands::get_cached_review,
+            commands::get_cached_page_translations,
+            commands::clear_cached_page_translations,
+            commands::translate_pdf_page,
         ])
         .run(tauri::generate_context!())
         .expect("PaperFlow 启动失败");
