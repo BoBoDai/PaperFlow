@@ -1,108 +1,108 @@
 # PaperFlow
 
-[English](README.en.md) | 简体中文
+English | [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/BoBoDai/PaperFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/BoBoDai/PaperFlow/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/BoBoDai/PaperFlow?include_prereleases)](https://github.com/BoBoDai/PaperFlow/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Tauri v2 + Rust](https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React-orange)
 
-**克制高效的科研精读器与实时热点跟踪工具** —— 基于 **Tauri v2 + Rust + React 19** 构建的原生桌面应用，下载安装即用。
+**A fast, restrained desktop app for deep paper reading and real-time research discovery** — built natively with **Tauri v2 + Rust + React 19**, ready out of the box.
 
-![PaperFlow 界面预览](docs/screenshots/feed.png)
+![PaperFlow Preview](docs/screenshots/feed.png)
 
-## 为什么做 PaperFlow？
+## Why PaperFlow?
 
-日常看论文经常在 5 个工具间反复横跳：刷 arXiv / HF 榜单、找引用脉络、把 PDF 丢进翻译软件、再复制到 AI 对话框提问、最后手工整理成 Obsidian 笔记。PaperFlow 把这条链路收拢到一个轻量原生桌面端里，坚持**克制、无膨胀、本地优先**。
+Deep-reading papers usually means juggling five tabs: browsing arXiv/HF Daily, checking citations, uploading PDFs to a translator, pasting passages into an AI chat, and manually exporting notes to Obsidian. PaperFlow brings that entire research loop into one lightweight, local-first desktop app without bloat.
 
-## 核心特性
+## Key Features
 
-### 1. 原版排版 PDF 沉浸翻译（开箱即用）
-- **三种阅读视图**：**原文 / 原版译文 / 双语对照** 一键切换，连续滚动无断页感。
-- **内置排版引擎**：自动识别双栏（IEEE / CVPR 窄栏距）、保护表格、数学公式与彩色图表；提取原文衬线 / 无衬线 / 斜体样式，结合真实行距与 DOM 二次校验实现**自适应字号缩放**，防截断、防重叠。
-- **双引擎可选**：
-  - **极速（免 Key）**：内置批量神经翻译与多源回退，不配置 API Key 也能直接看全文译文；
-  - **AI 精翻**：可在阅读器工具栏单独指定高速模型（如 MiniMax / DeepSeek）逐段流式精翻，同时不影响主对话模型。
-- 译文自动按 `(paper_id, model, language)` 存入本地 SQLite，再次打开秒出。
+### 1. Layout-Preserving PDF Translation (Out of the Box)
+- **Three reading modes**: Instant toggle between **Original**, **Translated Overlay**, and **Bilingual Side-by-Side** inside a smooth continuous-scroll reader.
+- **Built-in academic layout engine**: Detects two-column IEEE/CVPR gutters, protects tables, equations, and figures, preserves serif/sans/italic hierarchy, and adapts font size & line height dynamically (including pre-paint DOM overflow checks) so translated text stays readable and collision-free at any zoom level.
+- **Dual translation engines**:
+  - **Fast (No API Key)**: Batched neural translation with automatic multi-endpoint fallback so you can translate pages right after installing;
+  - **AI Precision**: Pick any configured LLM provider (e.g. a fast HTTP API like MiniMax or DeepSeek) directly from the PDF toolbar for streaming block-by-block translation without switching your main Q&A model.
+- Translations cache automatically in local SQLite per `(paper_id, model, language)`.
 
-### 2. 实时热点与精准检索
-- **日 / 周 / 月最佳论文热榜**：聚合 **Hugging Face Daily Papers**（含镜像容灾）与 **OpenAlex 高引论文**，直观展示点赞、GitHub Stars 与被引数。
-- **兴趣信息流**：支持关键词、`cat:cs.CV` 分类与 `author:作者名` 订阅，arXiv → OpenAlex 自动回退并按归一化标题跨源去重。
-- **中英文自然语言检索**：输入中文自动经 LLM 转英文学术关键词检索，并明确展示实际发送的检索词。
-- **OpenAlex 引用脉络**：按需拉取参考文献与施引文献，支持层层下钻与一键返回上一篇。
+### 2. Real-Time Discovery & Academic Search
+- **Daily / Weekly / Monthly Top Papers**: Curated boards powered by **Hugging Face Daily Papers** (with automatic mirror fallback) and **OpenAlex high-cited recent works**, surfacing upvotes, GitHub stars, and citation counts.
+- **Interest Feed**: Follow topics, arXiv categories (`cat:cs.CV`), and authors (`author:Name`) with automatic arXiv → OpenAlex fallback and cross-source title deduplication.
+- **Bilingual Search**: Chinese queries are automatically translated into English academic keywords via your LLM, showing the exact query sent upstream.
+- **OpenAlex Citation Graph**: Inspect referenced papers and follow-up citing papers on demand, with a breadcrumb back-stack for effortless exploration.
 
-### 3. 深度精读、审稿与知识沉淀
-- **内置 + 本地 PDF 阅读器**：支持目录大纲、`Cmd/Ctrl+F` 全文查找、缩放适宽、自动记忆上次阅读页码；也支持直接拖入或打开本地 PDF。
-- **流式摘要与 PDF 问答**：Markdown 渲染（含代码块、列表与行内公式），支持选区解释、当前页问答与全文问答（带字符预算控制，永不爆上下文）。
-- **三视角批判性审稿（Critical Review）**：从 **严谨性 / 可复现性 / 洞察力** 三个维度并行挑刺，标出「最脆弱主张」，可一键带入全文问答核实原文证据。
-- **划词摘录笔记 & Markdown 导出预览**：选中原文保存带页码的摘录与批注；本地 SQLite 论文库支持中文与笔记内容检索；点击「导出 MD」弹出**预览窗口**（渲染预览 / 源码切换、按需勾选模块、自定义文件名），一键复制或下载 Obsidian / Notion 就绪的 `.md` 文件。
+### 3. Deep Reading, Critical Review & Notes
+- **Built-in & Local PDF Reader**: Document outline sidebar, in-PDF search (`Cmd/Ctrl+F`), zoom / fit-width, automatic reading progress memory, and direct local PDF opening.
+- **Streaming Summaries & Grounded Q&A**: Safe Markdown rendering (code blocks, lists, inline math), selection explain/translate, current-page Q&A, and full-paper Q&A with strict character budgets.
+- **3-Lens Critical Review**: Parallel evaluation from **Rigor**, **Reproducibility**, and **Insight** personas, highlighting each lens's *riskiest claim* with one-click follow-up verification in Q&A.
+- **Excerpts, Library & Markdown Export Preview**: Save page-linked PDF excerpts and annotations; search your local SQLite library across titles, abstracts, CJK substrings, and notes; click **Export MD** to open an interactive **preview modal** (rendered preview vs. raw source, section toggles, custom filename) to copy or download Obsidian/Notion-ready `.md` notes.
 
-### 4. 零 API Key 本地 CLI & 多服务商 LLM
-- **多服务商管理**：支持 DeepSeek、OpenAI、MiniMax 及任意 OpenAI 兼容端点，支持拖拽排序、一键拉取模型与连通性测试。
-- **本地 CLI 直接接入**：无需额外申请 API Key，可直接复用本机已登录的 **Claude Code (`claude`)**、**Codex (`codex`)** 或 **Antigravity (`agy`)** CLI；默认在空目录沙箱运行并禁用工具调用，防范 PDF 提示词注入。
-- **安全与隐私**：API Key 单独保存在本机 `credentials.json`（Unix `0600` 权限），只写不读、绝不进日志；PDF 下载仅限 Rust 侧公网 HTTPS（拒绝私网地址、32 MiB 上限、`%PDF-` 头校验）。
+### 4. Local CLI (Zero API Key) & Multi-Provider LLM
+- **OpenAI-compatible providers**: Built-in presets for DeepSeek, OpenAI, MiniMax, and custom endpoints with drag-to-reorder, model fetching, and connection testing.
+- **Local CLI backends**: Reuse your locally authenticated **Claude Code (`claude`)**, **Codex (`codex`)**, or **Antigravity (`agy`)** CLI with zero API key setup—executed in an isolated empty sandbox directory with tool use disabled to mitigate PDF prompt injection.
+- **Security by design**: API keys are stored separately in `credentials.json` (`0600` on Unix), write-only (never logged or returned via IPC). PDF downloads happen exclusively in Rust over public HTTPS (private/loopback IPs blocked, 32 MiB cap, `%PDF-` magic validation).
 
-### 5. 舒适的跨语言桌面体验
-- **中英双语界面**：首次启动自动跟随系统语言，可在设置中随时切换，摘要/问答/审稿/翻译输出语言同步跟随。
-- **四种界面样式**：跟随系统 / 浅色 / 深色 / **护眼纸感**，顶部栏一键切换。
-- **学术源直连开关**：代理出口被 arXiv / OpenAlex 限流（HTTP 429）时，可单独让学术源绕过代理直连。
+### 5. Polished Desktop Experience
+- **Auto-detected English / Chinese UI**: Follows your system locale on first launch and switches live in Settings—synced with LLM output language.
+- **Four themes**: System, Light, Dark, and **Warm Paper** for comfortable long reading sessions.
+- **Direct Academic Access toggle**: Bypass your system proxy for arXiv/OpenAlex if a shared proxy IP hits HTTP 429 rate limits.
 
 ---
 
-## 下载与安装
+## Download & Install
 
-前往 [GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases) 下载对应平台安装包：
+Download the latest installer from [GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases):
 
-- **macOS（Apple Silicon / Intel）**：下载 `.dmg`，将 `PaperFlow.app` 拖入「应用程序」。
-  - 当前安装包为 ad-hoc 签名（未经过 Apple 公证），首次打开请右键应用 → **打开**，或在终端执行：
+- **macOS (Apple Silicon / Intel)**: Download `.dmg` and drag `PaperFlow.app` into **Applications**.
+  - Builds are currently ad-hoc signed (unnotarized). On first launch, right-click `PaperFlow.app` → **Open**, or run:
     ```bash
     xattr -dr com.apple.quarantine /Applications/PaperFlow.app
     ```
-- **Windows / Linux**：CI 自动构建 `.msi` / `.exe` / `.AppImage` / `.deb`。Windows 未签名安装包首次运行如遇 SmartScreen 提示，点击「更多信息 → 仍要运行」。目前主力实测环境为 macOS，欢迎 Windows / Linux 用户提 Issue 反馈体验。
+- **Windows / Linux**: CI builds `.msi` / `.exe` / `.AppImage` / `.deb`. On Windows, click *More info → Run anyway* if SmartScreen prompts for an unsigned binary. macOS is currently the primary verified platform—feedback and bug reports on Windows/Linux are very welcome!
 
-> **关于免费极速翻译的说明**：内置「极速（免 Key）」通道使用公开免鉴权翻译接口并做批量节流与多源兜底，适合快速通读，但不保证不受上游网络波动或限流影响；如需最高术语精度与稳定性，建议在设置中配置任意 LLM API 或本地 CLI。
+> **Note on Fast (Free) PDF Translation**: The built-in key-free translator uses public translation endpoints with batching and multi-source fallback on a best-effort basis. For maximum terminology accuracy and reliability, configure an OpenAI-compatible API or a local CLI provider in Settings.
 
 ---
 
-## 本地开发与构建
+## Development
 
-前置环境：**Rust**（stable，支持 2024 edition）、**Node.js 24+**、**pnpm 10+** 及 [Tauri v2 系统依赖](https://v2.tauri.app/start/prerequisites/)。
+Prerequisites: **Rust** (stable, edition 2024), **Node.js 24+**, **pnpm 10+**, and [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
-pnpm install          # 安装根目录 Tauri CLI 与 ui/ 依赖
-pnpm app:dev          # 启动完整桌面应用（Vite HMR + Rust 热编译）
-pnpm app:build        # 构建当前平台安装包
-pnpm dev              # 仅启动 Vite 前端（localhost:5173，无 Tauri IPC）
+pnpm install          # Install root Tauri CLI and ui/ dependencies
+pnpm app:dev          # Launch full desktop app (Vite HMR + Rust rebuild)
+pnpm app:build        # Build platform installer
+pnpm dev              # UI-only Vite server (localhost:5173, no Tauri IPC)
 ```
 
-### 运行全量校验
+### Verification Suite
 
 ```bash
-pnpm test                                           # 前端单元测试（含双语与排版守卫）
-pnpm typecheck                                      # TypeScript 类型检查
-pnpm build                                          # 生产构建
-cargo test --workspace                              # 全部 Rust 单元测试
+pnpm test                                           # Frontend unit & i18n guard tests
+pnpm typecheck                                      # TypeScript typecheck
+pnpm build                                          # Production UI build
+cargo test --workspace                              # Full Rust workspace tests
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ---
 
-## 架构概览
+## Architecture
 
-依赖严格自上而下，**下层不得反向依赖上层**：
+Dependencies flow strictly top-down—lower layers never depend on upper layers:
 
 ```text
-ui/ (React 19 + Vite 8 + Tailwind v4)     纯渲染与交互，仅通过 ui/src/api/ipc.ts 调用 Rust
-      │ Tauri IPC（无本地端口、无 CORS）
-src-tauri/ (Tauri v2 壳)                  装配适配器、注册异步 command、管理任务取消
+ui/ (React 19 + Vite 8 + Tailwind v4)     Presentation only; all Rust calls go through ui/src/api/ipc.ts
+      │ Tauri IPC (no local HTTP server, no CORS)
+src-tauri/ (Tauri v2 shell)               Adapter wiring, async IPC commands, cancellable task registry
       │
-crates/usecases/                          传输无关的业务编排（搜索 / 信息流 / 热榜 / 引用 / 问答 / 审稿 / 翻译）
+crates/usecases/                          Transport-agnostic workflows (search, feed, trending, citations, Q&A, review, translate)
       │
-crates/core/  ←  crates/adapters/         core 零 IO 纯模型；adapters 封装 arXiv / OpenAlex / HF / LLM / CLI / PDF / SQLite
+crates/core/  ←  crates/adapters/         core: zero-IO domain models; adapters: arXiv, OpenAlex, HF, LLM, CLI, PDF, SQLite
 ```
 
-更多细节请参阅 [docs/architecture.md](docs/architecture.md)、[docs/decisions.md](docs/decisions.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
+See [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for deeper engineering details.
 
-## 开源协议
+## License
 
-基于 [MIT License](LICENSE) 开源。
+Released under the [MIT License](LICENSE).
