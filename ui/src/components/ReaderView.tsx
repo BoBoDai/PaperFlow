@@ -447,21 +447,25 @@ export default function ReaderView({
 
       <div className="flex min-h-0 flex-1">
         {outlineOpen && outline.length > 0 && (
-          <aside className="flex w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-bg-raised p-2">
-            <div className="px-2 pb-1.5 pt-1 text-[11px] font-medium uppercase tracking-[0.6px] text-fg-dim">
+          <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r border-border bg-bg-raised">
+            <div className="shrink-0 border-b border-border px-3 py-2 text-[11px] font-medium uppercase tracking-[0.6px] text-fg-dim">
               {t.outline}
             </div>
-            {outline.map((entry) => (
-              <button
-                key={entry.id}
-                className="truncate rounded-md px-2 py-1.5 text-left text-xs text-fg-dim hover:bg-bg-hover hover:text-fg"
-                style={{ paddingLeft: `${8 + Math.min(entry.depth, 4) * 12}px` }}
-                onClick={() => void jumpToOutline(entry)}
-                title={entry.title}
-              >
-                {entry.title}
-              </button>
-            ))}
+            <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
+              {outline.map((entry) => (
+                <button
+                  key={entry.id}
+                  className="block w-full truncate rounded-md py-1.5 pr-2 text-left text-xs leading-5 text-fg-dim hover:bg-bg-hover hover:text-fg"
+                  style={{
+                    paddingLeft: `${8 + Math.min(entry.depth, 4) * 12}px`,
+                  }}
+                  onClick={() => void jumpToOutline(entry)}
+                  title={entry.title}
+                >
+                  {entry.title}
+                </button>
+              ))}
+            </nav>
           </aside>
         )}
 

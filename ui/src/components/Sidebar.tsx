@@ -38,7 +38,7 @@ export default function Sidebar({
 
   return (
     <aside className="flex w-50 flex-none flex-col gap-3 overflow-y-auto border-r border-border bg-bg-raised px-2.5 py-3 max-[960px]:w-44">
-      <nav className="flex flex-col gap-0.5">
+      <nav className="flex shrink-0 flex-col gap-0.5">
         {(
           [
             ['feed', '▤', t.navFeed],
@@ -62,7 +62,7 @@ export default function Sidebar({
         ))}
       </nav>
 
-      <div className="flex flex-col gap-0.5">
+      <div className="flex shrink-0 flex-col gap-0.5">
         <div className="px-2.5 pb-1.5 pt-1 text-[11px] uppercase tracking-[0.6px] text-fg-dim">
           {t.interestsHeading}
         </div>
@@ -144,7 +144,7 @@ export default function Sidebar({
         )}
       </div>
 
-      <div className="mt-auto space-y-1 border-t border-border pt-2">
+      <div className="mt-auto shrink-0 space-y-1 border-t border-border pt-2">
         <input
           ref={fileInputRef}
           type="file"

@@ -552,7 +552,7 @@ export default function AiPanel({
       {tab === 'chat' && (
         <>
           <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3.5">
-            <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border pb-2">
               <div className="flex gap-1">
                 <button
                   className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:text-accent disabled:opacity-45"
@@ -586,7 +586,7 @@ export default function AiPanel({
               </div>
             </div>
 
-            <div className="flex flex-col gap-2.5">
+            <div className="flex shrink-0 flex-col gap-2.5">
               {messages.length === 0 && (
                 <p className="px-4 py-6 text-[13px] text-fg-dim">
                   {t.chatEmptyHint}

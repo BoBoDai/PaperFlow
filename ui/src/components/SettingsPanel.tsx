@@ -628,7 +628,7 @@ export default function SettingsPanel({
 
         <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr]">
           <aside className="flex flex-col gap-1 overflow-y-auto border-r border-border p-3">
-            <div className="flex items-center justify-between px-2 pb-2 pt-1 text-[11px] uppercase tracking-[0.6px] text-fg-dim">
+            <div className="flex shrink-0 items-center justify-between px-2 pb-2 pt-1 text-[11px] uppercase tracking-[0.6px] text-fg-dim">
               <span>{t.modelServices}</span>
               {(settings?.providers.length ?? 0) > 1 && (
                 <span className="text-[10px] normal-case tracking-normal opacity-75">
@@ -639,7 +639,7 @@ export default function SettingsPanel({
 
             <div
               ref={providerListRef}
-              className={`flex flex-col gap-1 ${draggingId ? 'select-none' : ''}`}
+              className={`flex shrink-0 flex-col gap-1 ${draggingId ? 'select-none' : ''}`}
             >
               {settings?.providers.map((provider, index) => {
                 const isDragged = draggingId === provider.id;
