@@ -11,11 +11,29 @@ import {
 } from '../api/ipc';
 import { ipcErrorMessage } from '../lib/ipcError';
 import { extractPageBlocks, type PdfTextBlock } from '../lib/pdfBlocks';
-import type { OutputLanguage } from '../types';
+import type { OutputLanguage, PageTranslationEngine } from '../types';
 
 export type PdfViewMode = 'original' | 'overlay' | 'bilingual';
 
-const CONCURRENT_PAGE_WORKERS = 2;
+const ENGINE_STORAGE_KEY = 'paperflow.pdfTranslateEngine.v1';
+
+function loadSavedEngine(): PageTranslationEngine {
+  try {
+    const raw = window.localStorage.getItem(ENGINE_STORAGE_KEY);
+    if (raw === 'fast' || raw === 'llm') return raw;
+  } catch {
+    // Ignore storage errors.
+  }
+  return 'fast';
+}
+
+function saveEngine(engine: PageTranslationEngine): void {
+  try {
+    window.localStorage.setItem(ENGINE_STORAGE_KEY, engine);
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 export function usePageTranslation(
   paperId: string,
@@ -25,12 +43,17 @@ export function usePageTranslation(
   language: OutputLanguage,
 ) {
   const [viewMode, setViewMode] = useState<PdfViewMode>('original');
+  const [engine, setEngineState] =
+    useState<PageTranslationEngine>(loadSavedEngine);
   const [blocksByPage, setBlocksByPage] = useState<
     Record<number, PdfTextBlock[]>
   >({});
   const [translationsByPage, setTranslationsByPage] = useState<
     Record<number, Record<number, string>>
   >({});
+  const [completedPages, setCompletedPages] = useState<Set<number>>(
+    () => new Set(),
+  );
   const [translatingPages, setTranslatingPages] = useState<Set<number>>(
     () => new Set(),
   );
@@ -38,31 +61,35 @@ export function usePageTranslation(
   const [error, setError] = useState<string | null>(null);
 
   const blocksRef = useRef<Record<number, PdfTextBlock[]>>({});
-  const translationsRef = useRef<Record<number, Record<number, string>>>({});
-  const inFlightPagesRef = useRef<Set<number>>(new Set());
-  const activeTaskIdsRef = useRef<Set<string>>(new Set());
+  const completedRef = useRef<Set<number>>(new Set());
+  const inFlightTasksRef = useRef<Map<number, string>>(new Map());
   const sessionRef = useRef(0);
   const cacheReadyRef = useRef(false);
+  const translatingAllRef = useRef(false);
+  translatingAllRef.current = translatingAll;
+
+  const setEngine = useCallback((next: PageTranslationEngine) => {
+    saveEngine(next);
+    setEngineState(next);
+  }, []);
 
   const abortAllActive = useCallback(() => {
     sessionRef.current += 1;
-    for (const taskId of activeTaskIdsRef.current) {
+    for (const taskId of inFlightTasksRef.current.values()) {
       void cancelRequest(taskId);
     }
-    activeTaskIdsRef.current.clear();
-    inFlightPagesRef.current.clear();
+    inFlightTasksRef.current.clear();
     setTranslatingPages(new Set());
     setTranslatingAll(false);
   }, []);
 
-  // Reset per-paper / per-language state and restore all cached pages from SQLite.
+  // Reset per-paper / per-language / per-engine state and restore SQLite cache.
   useEffect(() => {
     abortAllActive();
     const session = sessionRef.current;
     cacheReadyRef.current = false;
-    blocksRef.current = {};
-    translationsRef.current = {};
-    setBlocksByPage({});
+    completedRef.current = new Set();
+    setCompletedPages(new Set());
     setTranslationsByPage({});
     setError(null);
 
@@ -73,9 +100,14 @@ export function usePageTranslation(
 
     void (async () => {
       try {
-        const cached = await getCachedPageTranslations(paperId, language);
+        const cached = await getCachedPageTranslations(
+          paperId,
+          language,
+          engine,
+        );
         if (session !== sessionRef.current) return;
         const next: Record<number, Record<number, string>> = {};
+        const done = new Set<number>();
         for (const entry of cached) {
           const map: Record<number, string> = {};
           for (const block of entry.blocks) {
@@ -83,9 +115,11 @@ export function usePageTranslation(
           }
           if (Object.keys(map).length > 0) {
             next[entry.page] = map;
+            done.add(entry.page);
           }
         }
-        translationsRef.current = next;
+        completedRef.current = done;
+        setCompletedPages(done);
         setTranslationsByPage(next);
       } catch {
         // Cache restoration is best-effort.
@@ -99,7 +133,13 @@ export function usePageTranslation(
     return () => {
       abortAllActive();
     };
-  }, [paperId, language, abortAllActive]);
+  }, [paperId, language, engine, abortAllActive]);
+
+  // Clear extracted blocks only when switching to a different PDF document.
+  useEffect(() => {
+    blocksRef.current = {};
+    setBlocksByPage({});
+  }, [paperId, doc]);
 
   const ensureBlocks = useCallback(
     async (pageNumber: number): Promise<PdfTextBlock[]> => {
@@ -119,33 +159,31 @@ export function usePageTranslation(
   const translatePage = useCallback(
     async (pageNumber: number, force = false): Promise<void> => {
       if (!doc || !isTauri() || pageNumber < 1 || pageNumber > numPages) return;
-      if (!force && translationsRef.current[pageNumber]) {
-        // Ensure layout blocks are extracted so cached translations can render.
+      if (!force && completedRef.current.has(pageNumber)) {
         await ensureBlocks(pageNumber);
         return;
       }
-      if (inFlightPagesRef.current.has(pageNumber)) return;
+      if (inFlightTasksRef.current.has(pageNumber)) return;
 
       const session = sessionRef.current;
-      inFlightPagesRef.current.add(pageNumber);
-      setTranslatingPages(new Set(inFlightPagesRef.current));
-      setError(null);
-
       const taskId = nextRequestId(`page-tr-${pageNumber}`);
-      activeTaskIdsRef.current.add(taskId);
+      inFlightTasksRef.current.set(pageNumber, taskId);
+      setTranslatingPages(new Set(inFlightTasksRef.current.keys()));
+      setError(null);
 
       try {
         const blocks = await ensureBlocks(pageNumber);
         if (session !== sessionRef.current) return;
 
         if (blocks.length === 0) {
-          // Record an empty map so we do not re-attempt image-only pages.
-          translationsRef.current = {
-            ...translationsRef.current,
-            [pageNumber]: {},
-          };
+          completedRef.current = new Set(completedRef.current).add(pageNumber);
+          setCompletedPages(new Set(completedRef.current));
           setTranslationsByPage((current) => ({ ...current, [pageNumber]: {} }));
           return;
+        }
+
+        if (force) {
+          setTranslationsByPage((current) => ({ ...current, [pageNumber]: {} }));
         }
 
         const result = await translatePdfPage(
@@ -154,6 +192,17 @@ export function usePageTranslation(
             page: pageNumber,
             blocks: blocks.map((block) => ({ id: block.id, text: block.text })),
             language,
+            engine,
+          },
+          (block) => {
+            if (session !== sessionRef.current) return;
+            setTranslationsByPage((current) => ({
+              ...current,
+              [pageNumber]: {
+                ...(current[pageNumber] ?? {}),
+                [block.id]: block.text,
+              },
+            }));
           },
           taskId,
         );
@@ -163,54 +212,78 @@ export function usePageTranslation(
         for (const item of result.blocks) {
           map[item.id] = item.text;
         }
-        translationsRef.current = {
-          ...translationsRef.current,
-          [pageNumber]: map,
-        };
+        completedRef.current = new Set(completedRef.current).add(pageNumber);
+        setCompletedPages(new Set(completedRef.current));
         setTranslationsByPage((current) => ({ ...current, [pageNumber]: map }));
       } catch (e: unknown) {
         if (session !== sessionRef.current) return;
-        setError(ipcErrorMessage(e));
+        const msg = ipcErrorMessage(e);
+        // Ignore explicit cancellations triggered when scrolling away.
+        if (!msg.includes('取消') && !msg.toLowerCase().includes('cancel')) {
+          setError(msg);
+        }
       } finally {
-        activeTaskIdsRef.current.delete(taskId);
-        inFlightPagesRef.current.delete(pageNumber);
+        if (inFlightTasksRef.current.get(pageNumber) === taskId) {
+          inFlightTasksRef.current.delete(pageNumber);
+        }
         if (session === sessionRef.current) {
-          setTranslatingPages(new Set(inFlightPagesRef.current));
+          setTranslatingPages(new Set(inFlightTasksRef.current.keys()));
         }
       }
     },
-    [doc, numPages, paperId, language, ensureBlocks],
+    [doc, numPages, paperId, language, engine, ensureBlocks],
   );
 
-  // When viewing translated/bilingual modes, auto-extract blocks & translate
-  // the currently visible page if it isn't cached yet.
+  // Auto-translate the currently visible page when viewing translated/bilingual
+  // modes. Avoids piling up unbounded concurrent LLM requests during rapid scroll.
   useEffect(() => {
     if (viewMode === 'original' || !doc || numPages === 0) return;
     const timer = window.setTimeout(() => {
       void (async () => {
-        // Wait briefly if initial SQLite cache fetch is still settling.
         if (!cacheReadyRef.current) return;
         await ensureBlocks(currentPage);
-        if (!translationsRef.current[currentPage]) {
-          await translatePage(currentPage, false);
-        }
-      })();
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [viewMode, doc, numPages, currentPage, ensureBlocks, translatePage]);
+        if (completedRef.current.has(currentPage)) return;
+        if (translatingAllRef.current) return;
 
-  // Also ensure layout blocks are extracted for visible cached pages so
-  // cached translations from SQLite appear immediately when scrolling.
+        // In LLM mode, cancel stale offscreen single-page requests instead of
+        // spawning multiple slow CLI/LLM processes simultaneously.
+        if (engine === 'llm') {
+          for (const [otherPage, otherTask] of inFlightTasksRef.current) {
+            if (otherPage !== currentPage) {
+              void cancelRequest(otherTask);
+              inFlightTasksRef.current.delete(otherPage);
+            }
+          }
+          setTranslatingPages(new Set(inFlightTasksRef.current.keys()));
+        }
+
+        await translatePage(currentPage, false);
+      })();
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [
+    viewMode,
+    doc,
+    numPages,
+    currentPage,
+    engine,
+    completedPages,
+    ensureBlocks,
+    translatePage,
+  ]);
+
+  // Ensure layout blocks are extracted for nearby cached pages so cached
+  // SQLite translations render immediately as you scroll.
   useEffect(() => {
     if (viewMode === 'original' || !doc || numPages === 0) return;
     const start = Math.max(1, currentPage - 1);
     const end = Math.min(numPages, currentPage + 2);
     for (let p = start; p <= end; p += 1) {
-      if (translationsRef.current[p] && blocksRef.current[p] === undefined) {
+      if (completedRef.current.has(p) && blocksRef.current[p] === undefined) {
         void ensureBlocks(p);
       }
     }
-  }, [viewMode, doc, numPages, currentPage, translationsByPage, ensureBlocks]);
+  }, [viewMode, doc, numPages, currentPage, completedPages, ensureBlocks]);
 
   const translateAll = useCallback(async () => {
     if (!doc || !isTauri() || numPages === 0 || translatingAll) return;
@@ -222,15 +295,17 @@ export function usePageTranslation(
     setTranslatingAll(true);
     setError(null);
 
-    // Prioritize from the currently visible page forward, then wrap to page 1.
     const queue: number[] = [];
     for (let p = currentPage; p <= numPages; p += 1) {
-      if (!translationsRef.current[p]) queue.push(p);
+      if (!completedRef.current.has(p)) queue.push(p);
     }
     for (let p = 1; p < currentPage; p += 1) {
-      if (!translationsRef.current[p]) queue.push(p);
+      if (!completedRef.current.has(p)) queue.push(p);
     }
 
+    // Fast engine handles 3 pages concurrently cleanly; LLM runs 1 page at a time
+    // to prevent spawning competing local CLI processes or triggering API 429s.
+    const concurrency = engine === 'fast' ? 3 : 1;
     let cursor = 0;
     const worker = async () => {
       while (session === sessionRef.current) {
@@ -244,7 +319,7 @@ export function usePageTranslation(
 
     try {
       const workers = Array.from(
-        { length: Math.min(CONCURRENT_PAGE_WORKERS, Math.max(1, queue.length)) },
+        { length: Math.min(concurrency, Math.max(1, queue.length)) },
         () => worker(),
       );
       await Promise.all(workers);
@@ -253,32 +328,33 @@ export function usePageTranslation(
         setTranslatingAll(false);
       }
     }
-  }, [doc, numPages, currentPage, translatingAll, viewMode, translatePage]);
+  }, [doc, numPages, currentPage, translatingAll, viewMode, engine, translatePage]);
 
   const clearCache = useCallback(async () => {
     abortAllActive();
-    translationsRef.current = {};
+    completedRef.current = new Set();
+    setCompletedPages(new Set());
     setTranslationsByPage({});
     setError(null);
     if (isTauri() && paperId) {
       try {
-        await clearCachedPageTranslations(paperId, language);
+        await clearCachedPageTranslations(paperId, language, engine);
       } catch (e: unknown) {
         setError(ipcErrorMessage(e));
       }
     }
-  }, [abortAllActive, paperId, language]);
-
-  const translatedCount = Object.keys(translationsByPage).length;
+  }, [abortAllActive, paperId, language, engine]);
 
   return {
     viewMode,
     setViewMode,
+    engine,
+    setEngine,
     blocksByPage,
     translationsByPage,
     translatingPages,
     translatingAll,
-    translatedCount,
+    translatedCount: completedPages.size,
     error,
     translatePage,
     translateAll,

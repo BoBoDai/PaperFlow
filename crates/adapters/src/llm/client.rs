@@ -16,8 +16,8 @@ use super::error::{
     request_id_from_headers, transport_error,
 };
 use super::parsing::{
-    parse_answer, parse_chat_content, parse_keywords, parse_models_response, parse_persona_review,
-    parse_summary_text_for, parse_translated_blocks, parse_translation,
+    PageBlockStreamParser, parse_answer, parse_chat_content, parse_keywords, parse_models_response,
+    parse_persona_review, parse_summary_text_for, parse_translated_blocks, parse_translation,
 };
 use super::profiles::{ThinkingFormat, ThinkingMode};
 use super::prompts::{
@@ -575,10 +575,11 @@ impl ReviewProvider for OpenAiCompatibleClient {
 }
 
 impl PageTranslationProvider for OpenAiCompatibleClient {
-    async fn translate_blocks(
+    async fn translate_blocks_stream(
         &self,
         blocks: &[TranslateBlockInput],
         language: OutputLanguage,
+        on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
     ) -> Result<(Vec<TranslatedBlock>, String)> {
         let config = self.current_config()?;
         let model = config.cache_model_key();
@@ -586,21 +587,39 @@ impl PageTranslationProvider for OpenAiCompatibleClient {
         tracing::info!(
             blocks = blocks.len(),
             model = %model,
-            "translating PDF page blocks"
+            "streaming PDF page block translation"
         );
 
-        let content = self
-            .chat(
+        let mut parser = PageBlockStreamParser::new(&expected_ids);
+        let mut emitted = std::collections::HashSet::new();
+        let content = {
+            let mut on_delta = |delta: String| {
+                parser.push(&delta, &mut |block| {
+                    emitted.insert(block.id);
+                    on_block(block);
+                });
+            };
+            self.stream_chat(
                 &config,
                 translate_blocks_messages(blocks, language),
                 8192,
                 Duration::from_secs(180),
-                true,
+                &mut on_delta,
                 0.2,
             )
-            .await?;
+            .await?
+        };
+        parser.finish(&mut |block| {
+            emitted.insert(block.id);
+            on_block(block);
+        });
 
         let translated = parse_translated_blocks(&content, &expected_ids)?;
+        for block in &translated {
+            if emitted.insert(block.id) {
+                on_block(block.clone());
+            }
+        }
         Ok((translated, model))
     }
 }

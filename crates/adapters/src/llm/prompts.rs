@@ -112,23 +112,31 @@ If the text is already English, return it unchanged.
 Output only the translation. Do not explain, summarize, or add markdown fences."#;
 
 const PAGE_BLOCKS_SYSTEM_PROMPT_ZH: &str = r#"You are a professional academic translator performing in-place PDF page translation.
-You receive a JSON object {"blocks": [{"id": 1, "text": "..."}, ...]} containing text blocks extracted from one page of a research paper.
-Translate each block's "text" into concise, natural Simplified Chinese suitable for displaying in-place over the original PDF column.
+You receive numbered blocks in the format:
+[[1]]
+<source text>
+[[2]]
+<source text>
+
+Translate each block into concise, natural Simplified Chinese suitable for in-place display over the original PDF column.
 Rules:
+- Preserve every [[id]] marker line verbatim on its own line in ascending order.
 - Keep technical terms, model names, dataset names, variables, math symbols, citations (e.g. [12], Fig. 2, Eq. 3), and URLs accurate.
-- Keep each translation roughly concise so it fits comfortably within the original paragraph box.
-- Preserve every block "id" exactly. If a block is already Simplified Chinese or pure symbols/references, keep it concise or unchanged.
-- Reply with valid JSON only, in this exact shape: {"blocks": [{"id": 1, "text": "..."}]}
-- Do not include markdown fences, comments, or any text outside the JSON object."#;
+- Keep translations concise so they fit within the original paragraph box.
+- Output ONLY the [[id]] lines and translated text. No markdown fences, no JSON, no explanations."#;
 
 const PAGE_BLOCKS_SYSTEM_PROMPT_EN: &str = r#"You are a professional academic translator performing in-place PDF page translation.
-You receive a JSON object {"blocks": [{"id": 1, "text": "..."}, ...]} containing text blocks extracted from one page of a research paper.
-Translate each block's "text" into concise, clear academic English suitable for displaying in-place over the original PDF column.
+You receive numbered blocks in the format:
+[[1]]
+<source text>
+[[2]]
+<source text>
+
+Translate each block into concise, clear academic English suitable for in-place display over the original PDF column.
 Rules:
+- Preserve every [[id]] marker line verbatim on its own line in ascending order.
 - Keep technical terms, model names, dataset names, variables, math symbols, citations (e.g. [12], Fig. 2, Eq. 3), and URLs accurate.
-- Preserve every block "id" exactly. If a block is already English or pure symbols/references, return it unchanged.
-- Reply with valid JSON only, in this exact shape: {"blocks": [{"id": 1, "text": "..."}]}
-- Do not include markdown fences, comments, or any text outside the JSON object."#;
+- Output ONLY the [[id]] lines and translated text. No markdown fences, no JSON, no explanations."#;
 
 pub(crate) fn translate_blocks_messages(
     blocks: &[TranslateBlockInput],
@@ -138,10 +146,16 @@ pub(crate) fn translate_blocks_messages(
         OutputLanguage::Zh => PAGE_BLOCKS_SYSTEM_PROMPT_ZH,
         OutputLanguage::En => PAGE_BLOCKS_SYSTEM_PROMPT_EN,
     };
-    let payload = serde_json::json!({ "blocks": blocks });
+    let mut user = String::new();
+    for block in blocks {
+        if !user.is_empty() {
+            user.push('\n');
+        }
+        user.push_str(&format!("[[{}]]\n{}\n", block.id, block.text));
+    }
     vec![
         serde_json::json!({ "role": "system", "content": system }),
-        serde_json::json!({ "role": "user", "content": payload.to_string() }),
+        serde_json::json!({ "role": "user", "content": user }),
     ]
 }
 

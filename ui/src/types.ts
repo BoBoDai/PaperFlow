@@ -285,12 +285,15 @@ export interface TranslatedBlock {
   text: string;
 }
 
+export type PageTranslationEngine = 'fast' | 'llm';
+
 /** 对应 `paperflow_core::TranslatePageRequest` */
 export interface TranslatePageRequest {
   paper_id: string;
   page: number;
   blocks: TranslateBlockInput[];
   language?: OutputLanguage;
+  engine?: PageTranslationEngine;
 }
 
 /** 对应 `paperflow_core::PageTranslation` */

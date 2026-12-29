@@ -3,10 +3,12 @@
 //! The caller supplies a selection-sized excerpt; anything larger is truncated
 //! head-only and the response records that fact instead of failing silently.
 
-use paperflow_adapters::{LlmProvider, PageTranslationProvider, PaperSearch};
+use paperflow_adapters::{
+    FastBlockTranslator, LlmProvider, PageTranslationProvider, PaperSearch,
+};
 use paperflow_core::{
-    Error, PageTranslation, Result, TranslateBlockInput, TranslatePageRequest, TranslateRequest,
-    Translation,
+    Error, PageTranslation, PageTranslationEngine, Result, TranslateBlockInput,
+    TranslatePageRequest, TranslateRequest, TranslatedBlock, Translation,
 };
 
 use super::budget::truncate_context;
@@ -58,15 +60,27 @@ impl<A, L, O> App<A, L, O>
 where
     L: PageTranslationProvider,
 {
-    /// Translate all extracted text blocks of a single PDF page, batching dense
-    /// pages into bounded LLM requests so no paragraph is truncated.
-    pub async fn translate_page(&self, request: TranslatePageRequest) -> Result<PageTranslation> {
+    /// Translate all extracted text blocks of a single PDF page, streaming each
+    /// completed block through `on_block` so the UI paints progressively.
+    pub async fn translate_page_stream<F, FT>(
+        &self,
+        fast: &FT,
+        request: TranslatePageRequest,
+        mut on_block: F,
+    ) -> Result<PageTranslation>
+    where
+        F: FnMut(TranslatedBlock) + Send,
+        FT: FastBlockTranslator,
+    {
         if request.paper_id.trim().is_empty() {
             return Err(Error::InvalidInput("paper_id cannot be empty".into()));
         }
         if request.page == 0 {
             return Err(Error::InvalidInput("page must be >= 1".into()));
         }
+
+        let prompt_version =
+            PageTranslation::prompt_version_for(request.language, request.engine).to_string();
 
         let cleaned: Vec<TranslateBlockInput> = request
             .blocks
@@ -90,32 +104,48 @@ where
                 page: request.page,
                 blocks: Vec::new(),
                 model: String::new(),
-                prompt_version: PageTranslation::prompt_version_for(request.language).into(),
+                prompt_version,
             });
         }
 
-        let batches = chunk_blocks(&cleaned, PAGE_TRANSLATE_BATCH_CHARS);
-        let mut merged = Vec::with_capacity(cleaned.len());
-        let mut model = String::new();
-
-        for batch in batches {
-            let (translated, batch_model) = self
-                .llm
-                .translate_blocks(&batch, request.language)
-                .await?;
-            if model.is_empty() {
-                model = batch_model;
+        match request.engine {
+            PageTranslationEngine::Fast => {
+                let (blocks, model) = fast
+                    .translate_blocks_stream(&cleaned, request.language, &mut on_block)
+                    .await?;
+                Ok(PageTranslation {
+                    paper_id: request.paper_id,
+                    page: request.page,
+                    blocks,
+                    model,
+                    prompt_version,
+                })
             }
-            merged.extend(translated);
-        }
+            PageTranslationEngine::Llm => {
+                let batches = chunk_blocks(&cleaned, PAGE_TRANSLATE_BATCH_CHARS);
+                let mut merged = Vec::with_capacity(cleaned.len());
+                let mut model = String::new();
 
-        Ok(PageTranslation {
-            paper_id: request.paper_id,
-            page: request.page,
-            blocks: merged,
-            model,
-            prompt_version: PageTranslation::prompt_version_for(request.language).into(),
-        })
+                for batch in batches {
+                    let (translated, batch_model) = self
+                        .llm
+                        .translate_blocks_stream(&batch, request.language, &mut on_block)
+                        .await?;
+                    if model.is_empty() {
+                        model = batch_model;
+                    }
+                    merged.extend(translated);
+                }
+
+                Ok(PageTranslation {
+                    paper_id: request.paper_id,
+                    page: request.page,
+                    blocks: merged,
+                    model,
+                    prompt_version,
+                })
+            }
+        }
     }
 }
 
@@ -147,7 +177,7 @@ fn chunk_blocks(
 #[cfg(test)]
 mod page_tests {
     use super::*;
-    use paperflow_core::{OutputLanguage, TranslatedBlock};
+    use paperflow_core::{OutputLanguage, PageTranslationEngine, TranslatedBlock};
     use std::sync::Mutex;
 
     struct FakePageLlm {
@@ -155,27 +185,61 @@ mod page_tests {
     }
 
     impl PageTranslationProvider for FakePageLlm {
-        async fn translate_blocks(
+        async fn translate_blocks_stream(
             &self,
             blocks: &[TranslateBlockInput],
             _language: OutputLanguage,
+            on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
         ) -> Result<(Vec<TranslatedBlock>, String)> {
             self.batch_sizes.lock().unwrap().push(blocks.len());
-            let translated = blocks
-                .iter()
-                .map(|block| TranslatedBlock {
+            let mut translated = Vec::with_capacity(blocks.len());
+            for block in blocks {
+                let item = TranslatedBlock {
                     id: block.id,
-                    text: format!("TR:{}", block.id),
-                })
-                .collect();
+                    text: format!("LLM:{}", block.id),
+                };
+                on_block(item.clone());
+                translated.push(item);
+            }
             Ok((translated, "fake-model".into()))
         }
     }
 
+    struct FakeFastTranslator {
+        calls: Mutex<usize>,
+    }
+
+    impl FastBlockTranslator for FakeFastTranslator {
+        async fn translate_blocks_stream<F>(
+            &self,
+            blocks: &[TranslateBlockInput],
+            _language: OutputLanguage,
+            mut on_block: F,
+        ) -> Result<(Vec<TranslatedBlock>, String)>
+        where
+            F: FnMut(TranslatedBlock) + Send,
+        {
+            *self.calls.lock().unwrap() += 1;
+            let mut translated = Vec::with_capacity(blocks.len());
+            for block in blocks {
+                let item = TranslatedBlock {
+                    id: block.id,
+                    text: format!("FAST:{}", block.id),
+                };
+                on_block(item.clone());
+                translated.push(item);
+            }
+            Ok((translated, PageTranslation::FAST_MODEL.into()))
+        }
+    }
+
     #[tokio::test]
-    async fn batches_dense_pages_and_validates_inputs() {
+    async fn routes_fast_and_llm_engines_streams_blocks_and_validates_inputs() {
         let llm = FakePageLlm {
             batch_sizes: Mutex::new(Vec::new()),
+        };
+        let fast = FakeFastTranslator {
+            calls: Mutex::new(0),
         };
         let app = App {
             arxiv: (),
@@ -183,52 +247,104 @@ mod page_tests {
             openalex: (),
         };
 
-        // Page 0 and empty paper_id must fail validation.
+        // Page 0 must fail validation.
         assert!(
-            app.translate_page(TranslatePageRequest {
-                paper_id: "p1".into(),
-                page: 0,
-                blocks: vec![],
-                language: OutputLanguage::Zh,
-            })
+            app.translate_page_stream(
+                &fast,
+                TranslatePageRequest {
+                    paper_id: "p1".into(),
+                    page: 0,
+                    blocks: vec![],
+                    language: OutputLanguage::Zh,
+                    engine: PageTranslationEngine::Fast,
+                },
+                |_| {},
+            )
             .await
             .is_err()
         );
 
-        // Empty blocks skip the LLM cleanly.
+        // Empty blocks skip both engines cleanly.
         let empty = app
-            .translate_page(TranslatePageRequest {
-                paper_id: "p1".into(),
-                page: 1,
-                blocks: vec![TranslateBlockInput {
-                    id: 1,
-                    text: "   ".into(),
-                }],
-                language: OutputLanguage::Zh,
-            })
+            .translate_page_stream(
+                &fast,
+                TranslatePageRequest {
+                    paper_id: "p1".into(),
+                    page: 1,
+                    blocks: vec![TranslateBlockInput {
+                        id: 1,
+                        text: "   ".into(),
+                    }],
+                    language: OutputLanguage::Zh,
+                    engine: PageTranslationEngine::Fast,
+                },
+                |_| {},
+            )
             .await
             .unwrap();
         assert!(empty.blocks.is_empty());
+        assert_eq!(*fast.calls.lock().unwrap(), 0);
         assert!(app.llm.batch_sizes.lock().unwrap().is_empty());
 
-        // Three 3500-char blocks exceed PAGE_TRANSLATE_BATCH_CHARS (6000) and must split cleanly.
+        // Fast engine routes to FastBlockTranslator and streams every block.
+        let mut streamed = Vec::new();
+        let fast_res = app
+            .translate_page_stream(
+                &fast,
+                TranslatePageRequest {
+                    paper_id: "p1".into(),
+                    page: 1,
+                    blocks: vec![
+                        TranslateBlockInput {
+                            id: 1,
+                            text: "Hello".into(),
+                        },
+                        TranslateBlockInput {
+                            id: 2,
+                            text: "World".into(),
+                        },
+                    ],
+                    language: OutputLanguage::Zh,
+                    engine: PageTranslationEngine::Fast,
+                },
+                |b| streamed.push(b.id),
+            )
+            .await
+            .unwrap();
+        assert_eq!(streamed, vec![1, 2]);
+        assert_eq!(fast_res.prompt_version, "fast-v1");
+        assert_eq!(fast_res.model, PageTranslation::FAST_MODEL);
+        assert_eq!(*fast.calls.lock().unwrap(), 1);
+
+        // Dense LLM page splits across batches cleanly.
         let big = "a".repeat(3500);
-        let result = app
-            .translate_page(TranslatePageRequest {
-                paper_id: "p1".into(),
-                page: 2,
-                blocks: vec![
-                    TranslateBlockInput { id: 1, text: big.clone() },
-                    TranslateBlockInput { id: 2, text: big.clone() },
-                    TranslateBlockInput { id: 3, text: big },
-                ],
-                language: OutputLanguage::En,
-            })
+        let llm_res = app
+            .translate_page_stream(
+                &fast,
+                TranslatePageRequest {
+                    paper_id: "p1".into(),
+                    page: 2,
+                    blocks: vec![
+                        TranslateBlockInput {
+                            id: 1,
+                            text: big.clone(),
+                        },
+                        TranslateBlockInput {
+                            id: 2,
+                            text: big.clone(),
+                        },
+                        TranslateBlockInput { id: 3, text: big },
+                    ],
+                    language: OutputLanguage::En,
+                    engine: PageTranslationEngine::Llm,
+                },
+                |_| {},
+            )
             .await
             .unwrap();
 
-        assert_eq!(result.blocks.len(), 3);
-        assert_eq!(result.prompt_version, "v1-en");
+        assert_eq!(llm_res.blocks.len(), 3);
+        assert_eq!(llm_res.prompt_version, "v2-en");
         assert_eq!(*app.llm.batch_sizes.lock().unwrap(), vec![1, 1, 1]);
     }
 }

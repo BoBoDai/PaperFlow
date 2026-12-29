@@ -1144,6 +1144,14 @@ mod tests {
     #[test]
     fn caches_and_isolates_page_translations_by_model_and_language() {
         let store = SqlitePaperStore::open_in_memory().expect("store should open");
+        let zh_ver = paperflow_core::PageTranslation::prompt_version_for(
+            paperflow_core::OutputLanguage::Zh,
+            paperflow_core::PageTranslationEngine::Fast,
+        );
+        let en_ver = paperflow_core::PageTranslation::prompt_version_for(
+            paperflow_core::OutputLanguage::En,
+            paperflow_core::PageTranslationEngine::Fast,
+        );
         let p2 = paperflow_core::PageTranslation {
             paper_id: "2612.22573".into(),
             page: 2,
@@ -1151,11 +1159,8 @@ mod tests {
                 id: 1,
                 text: "第二页译文".into(),
             }],
-            model: "deepseek-chat".into(),
-            prompt_version: paperflow_core::PageTranslation::prompt_version_for(
-                paperflow_core::OutputLanguage::Zh,
-            )
-            .into(),
+            model: paperflow_core::PageTranslation::FAST_MODEL.into(),
+            prompt_version: zh_ver.into(),
         };
         let p1 = paperflow_core::PageTranslation {
             paper_id: "2612.22573".into(),
@@ -1164,11 +1169,8 @@ mod tests {
                 id: 1,
                 text: "第一页译文".into(),
             }],
-            model: "deepseek-chat".into(),
-            prompt_version: paperflow_core::PageTranslation::prompt_version_for(
-                paperflow_core::OutputLanguage::Zh,
-            )
-            .into(),
+            model: paperflow_core::PageTranslation::FAST_MODEL.into(),
+            prompt_version: zh_ver.into(),
         };
 
         store.put_cached_page_translation(&p2).unwrap();
@@ -1177,10 +1179,8 @@ mod tests {
         let listed = store
             .list_cached_page_translations(
                 "2612.22573",
-                "deepseek-chat",
-                paperflow_core::PageTranslation::prompt_version_for(
-                    paperflow_core::OutputLanguage::Zh,
-                ),
+                paperflow_core::PageTranslation::FAST_MODEL,
+                zh_ver,
             )
             .unwrap();
         assert_eq!(listed.len(), 2);
@@ -1192,10 +1192,8 @@ mod tests {
             store
                 .list_cached_page_translations(
                     "2612.22573",
-                    "deepseek-chat",
-                    paperflow_core::PageTranslation::prompt_version_for(
-                        paperflow_core::OutputLanguage::En
-                    )
+                    paperflow_core::PageTranslation::FAST_MODEL,
+                    en_ver
                 )
                 .unwrap()
                 .is_empty()
@@ -1204,15 +1202,17 @@ mod tests {
         store
             .clear_cached_page_translations(
                 "2612.22573",
-                "deepseek-chat",
-                paperflow_core::PageTranslation::prompt_version_for(
-                    paperflow_core::OutputLanguage::Zh,
-                ),
+                paperflow_core::PageTranslation::FAST_MODEL,
+                zh_ver,
             )
             .unwrap();
         assert!(
             store
-                .list_cached_page_translations("2612.22573", "deepseek-chat", "v1")
+                .list_cached_page_translations(
+                    "2612.22573",
+                    paperflow_core::PageTranslation::FAST_MODEL,
+                    zh_ver
+                )
                 .unwrap()
                 .is_empty()
         );

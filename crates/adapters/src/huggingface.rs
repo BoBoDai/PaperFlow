@@ -157,20 +157,30 @@ impl HuggingFaceDailyClient {
             }
             TrendingPeriod::Week => {
                 let current_week = format_iso_week(today);
-                let mut papers = self
+                let mut window_label = current_week.clone();
+                // Some years have an ISO week 53 that Hugging Face rejects with HTTP 400,
+                // and early Monday UTC can return empty before the week starts.
+                let mut papers = match self
                     .fetch_raw(vec![
-                        ("week", current_week.clone()),
+                        ("week", current_week),
+                        ("sort", "trending".into()),
                         ("limit", limit_str.clone()),
                     ])
-                    .await?;
-                let mut window_label = current_week;
-                if papers.is_empty() {
-                    let prev_week = format_iso_week(today - ChronoDuration::days(7));
-                    papers = self
-                        .fetch_raw(vec![("week", prev_week.clone()), ("limit", limit_str)])
-                        .await?;
-                    window_label = prev_week;
-                }
+                    .await
+                {
+                    Ok(list) if !list.is_empty() => list,
+                    Ok(_) | Err(Error::Network(_)) => {
+                        let prev_week = format_iso_week(today - ChronoDuration::days(7));
+                        window_label = prev_week.clone();
+                        self.fetch_raw(vec![
+                            ("week", prev_week),
+                            ("sort", "trending".into()),
+                            ("limit", limit_str),
+                        ])
+                        .await?
+                    }
+                    Err(other) => return Err(other),
+                };
                 sort_by_popularity(&mut papers);
                 papers.truncate(limit);
                 Ok(TrendingResponse {
@@ -182,20 +192,28 @@ impl HuggingFaceDailyClient {
             }
             TrendingPeriod::Month => {
                 let current_month = format_year_month(today);
-                let mut papers = self
+                let mut window_label = current_month.clone();
+                let mut papers = match self
                     .fetch_raw(vec![
-                        ("month", current_month.clone()),
+                        ("month", current_month),
+                        ("sort", "trending".into()),
                         ("limit", limit_str.clone()),
                     ])
-                    .await?;
-                let mut window_label = current_month;
-                if papers.is_empty() {
-                    let prev_month = format_year_month(previous_month_date(today));
-                    papers = self
-                        .fetch_raw(vec![("month", prev_month.clone()), ("limit", limit_str)])
-                        .await?;
-                    window_label = prev_month;
-                }
+                    .await
+                {
+                    Ok(list) if !list.is_empty() => list,
+                    Ok(_) | Err(Error::Network(_)) => {
+                        let prev_month = format_year_month(previous_month_date(today));
+                        window_label = prev_month.clone();
+                        self.fetch_raw(vec![
+                            ("month", prev_month),
+                            ("sort", "trending".into()),
+                            ("limit", limit_str),
+                        ])
+                        .await?
+                    }
+                    Err(other) => return Err(other),
+                };
                 sort_by_popularity(&mut papers);
                 papers.truncate(limit);
                 Ok(TrendingResponse {

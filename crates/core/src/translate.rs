@@ -40,6 +40,17 @@ pub struct TranslatedBlock {
     pub text: String,
 }
 
+/// Engine used for in-place PDF page translation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageTranslationEngine {
+    /// High-speed neural machine translation (zero API key, sub-second blocks).
+    #[default]
+    Fast,
+    /// Active LLM provider for higher-precision terminology translation.
+    Llm,
+}
+
 /// Request to translate all extracted blocks of a single PDF page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranslatePageRequest {
@@ -48,6 +59,8 @@ pub struct TranslatePageRequest {
     pub blocks: Vec<TranslateBlockInput>,
     #[serde(default)]
     pub language: OutputLanguage,
+    #[serde(default)]
+    pub engine: PageTranslationEngine,
 }
 
 /// Cached or freshly computed in-place translation for one PDF page.
@@ -61,13 +74,19 @@ pub struct PageTranslation {
 }
 
 impl PageTranslation {
-    pub const PROMPT_VERSION: &'static str = "v1";
+    pub const PROMPT_VERSION: &'static str = "v2";
+    pub const FAST_MODEL: &'static str = "google-gtx";
 
-    /// Language-isolated prompt version used for SQLite cache keying.
-    pub fn prompt_version_for(language: OutputLanguage) -> &'static str {
-        match language {
-            OutputLanguage::Zh => Self::PROMPT_VERSION,
-            OutputLanguage::En => "v1-en",
+    /// Language- and engine-isolated prompt version used for SQLite cache keying.
+    pub fn prompt_version_for(
+        language: OutputLanguage,
+        engine: PageTranslationEngine,
+    ) -> &'static str {
+        match (engine, language) {
+            (PageTranslationEngine::Fast, OutputLanguage::Zh) => "fast-v1",
+            (PageTranslationEngine::Fast, OutputLanguage::En) => "fast-v1-en",
+            (PageTranslationEngine::Llm, OutputLanguage::Zh) => Self::PROMPT_VERSION,
+            (PageTranslationEngine::Llm, OutputLanguage::En) => "v2-en",
         }
     }
 }

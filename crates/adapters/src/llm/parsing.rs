@@ -42,21 +42,117 @@ enum TranslatedBlocksPayload {
     Bare(Vec<TranslatedBlock>),
 }
 
-/// Parse and structurally validate JSON block translations returned by an LLM.
+/// Incremental streaming parser for `[[id]]` block-marked translations.
+///
+/// Emits each completed block as soon as the next `[[id]]` line arrives, so
+/// the PDF overlay paints paragraphs progressively instead of waiting for the
+/// entire page to finish.
+pub(crate) struct PageBlockStreamParser {
+    expected: std::collections::HashSet<usize>,
+    pending_line: String,
+    current_id: Option<usize>,
+    current_buf: String,
+}
+
+impl PageBlockStreamParser {
+    pub(crate) fn new(expected_ids: &[usize]) -> Self {
+        Self {
+            expected: expected_ids.iter().copied().collect(),
+            pending_line: String::new(),
+            current_id: None,
+            current_buf: String::new(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, delta: &str, on_block: &mut dyn FnMut(TranslatedBlock)) {
+        self.pending_line.push_str(delta);
+        while let Some(newline) = self.pending_line.find('\n') {
+            let line = self.pending_line[..newline].trim_end_matches('\r').to_string();
+            self.pending_line.drain(..=newline);
+            self.process_line(&line, on_block);
+        }
+    }
+
+    pub(crate) fn finish(&mut self, on_block: &mut dyn FnMut(TranslatedBlock)) {
+        if !self.pending_line.is_empty() {
+            let line = std::mem::take(&mut self.pending_line);
+            self.process_line(line.trim_end_matches('\r'), on_block);
+        }
+        self.flush_current(on_block);
+    }
+
+    fn process_line(&mut self, line: &str, on_block: &mut dyn FnMut(TranslatedBlock)) {
+        if let Some((id, remainder)) = parse_block_marker(line) {
+            self.flush_current(on_block);
+            if self.expected.contains(&id) {
+                self.current_id = Some(id);
+                if !remainder.is_empty() {
+                    self.current_buf.push_str(remainder);
+                }
+            } else {
+                self.current_id = None;
+            }
+            return;
+        }
+
+        if self.current_id.is_some() {
+            if !self.current_buf.is_empty() && !line.trim().is_empty() {
+                self.current_buf.push('\n');
+            }
+            self.current_buf.push_str(line.trim_end());
+        }
+    }
+
+    fn flush_current(&mut self, on_block: &mut dyn FnMut(TranslatedBlock)) {
+        if let Some(id) = self.current_id.take() {
+            let text = std::mem::take(&mut self.current_buf).trim().to_string();
+            if !text.is_empty() {
+                on_block(TranslatedBlock { id, text });
+            }
+        } else {
+            self.current_buf.clear();
+        }
+    }
+}
+
+fn parse_block_marker(line: &str) -> Option<(usize, &str)> {
+    let trimmed = line.trim();
+    let rest = trimmed.strip_prefix("[[")?;
+    let close = rest.find("]]")?;
+    let id = rest[..close].trim().parse::<usize>().ok()?;
+    let remainder = rest[close + 2..].trim_start_matches([':', '：', ' ', '\t']);
+    Some((id, remainder))
+}
+
+/// Parse and structurally validate block translations in either `[[id]]` marker
+/// format or JSON (`{"blocks": [...]}` / `[...]`) returned by an LLM.
 pub(crate) fn parse_translated_blocks(
     content: &str,
     expected_ids: &[usize],
 ) -> Result<Vec<TranslatedBlock>> {
     let stripped = strip_think_block(content).trim();
-    let json_text = strip_code_fence(stripped);
-    if json_text.is_empty() {
+    let cleaned = strip_code_fence(stripped);
+    if cleaned.is_empty() {
         return Err(Error::InvalidLlmOutput(
             "page block translation is empty".into(),
         ));
     }
 
-    let parsed: TranslatedBlocksPayload = serde_json::from_str(json_text).map_err(|e| {
-        Error::InvalidLlmOutput(format!("invalid page block translation JSON: {e}"))
+    // Prefer streaming `[[id]]` marker format when present.
+    let mut marked = Vec::new();
+    let mut parser = PageBlockStreamParser::new(expected_ids);
+    parser.push(cleaned, &mut |block| marked.push(block));
+    parser.finish(&mut |block| marked.push(block));
+    if !marked.is_empty() {
+        let mut by_id = std::collections::HashMap::new();
+        for block in marked {
+            by_id.insert(block.id, block.text);
+        }
+        return Ok(order_blocks(expected_ids, by_id));
+    }
+
+    let parsed: TranslatedBlocksPayload = serde_json::from_str(cleaned).map_err(|e| {
+        Error::InvalidLlmOutput(format!("invalid page block translation output: {e}"))
     })?;
 
     let raw_blocks = match parsed {
@@ -82,14 +178,20 @@ pub(crate) fn parse_translated_blocks(
         ));
     }
 
+    Ok(order_blocks(expected_ids, by_id))
+}
+
+fn order_blocks(
+    expected_ids: &[usize],
+    mut by_id: std::collections::HashMap<usize, String>,
+) -> Vec<TranslatedBlock> {
     let mut ordered = Vec::with_capacity(by_id.len());
     for &id in expected_ids {
         if let Some(text) = by_id.remove(&id) {
             ordered.push(TranslatedBlock { id, text });
         }
     }
-
-    Ok(ordered)
+    ordered
 }
 
 fn strip_code_fence(text: &str) -> &str {

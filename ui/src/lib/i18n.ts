@@ -194,6 +194,10 @@ export interface Messages {
   retranslatePageBtn: string;
   clearPageTranslationsBtn: string;
   pdfPageBadge: (page: number) => string;
+  translateEngineFast: string;
+  translateEngineLlm: string;
+  translateEngineFastTitle: string;
+  translateEngineLlmTitle: string;
 
   // AI Panel
   tabChat: string;
@@ -532,6 +536,10 @@ const zh: Messages = {
   retranslatePageBtn: '重译本页',
   clearPageTranslationsBtn: '清除译文缓存',
   pdfPageBadge: (page) => `第 ${page} 页`,
+  translateEngineFast: '极速',
+  translateEngineLlm: 'AI 精翻',
+  translateEngineFastTitle: '极速神经翻译引擎（免 Key，约 0.5–1.5 秒/页，自动缓存）',
+  translateEngineLlmTitle: '使用当前大模型逐段流式精翻（术语更准，速度取决于模型）',
 
   tabChat: '问答',
   tabSummary: '分析',
@@ -933,6 +941,12 @@ const en: Messages = {
   retranslatePageBtn: 'Retranslate page',
   clearPageTranslationsBtn: 'Clear translation cache',
   pdfPageBadge: (page) => `Page ${page}`,
+  translateEngineFast: 'Fast',
+  translateEngineLlm: 'AI',
+  translateEngineFastTitle:
+    'High-speed neural translation (~0.5-1.5s/page, zero API key, cached)',
+  translateEngineLlmTitle:
+    'Streaming translation via your active LLM provider (higher terminology precision)',
 
   tabChat: 'Q&A',
   tabSummary: 'Summary',

@@ -13,10 +13,11 @@ use paperflow_adapters::{
     provider_catalog,
 };
 use paperflow_core::{
-    CitationGraph, FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, PageTranslation, Paper,
-    PaperNote, PaperState, QaRequest, QaResponse, ReviewContext, ReviewRequest, ReviewResult,
-    SearchResponse, Source, Summary, TranslatePageRequest, TranslateRequest, Translation,
-    TrendingPeriod, TrendingResponse, TrendingSource,
+    CitationGraph, FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, PageTranslation,
+    PageTranslationEngine, Paper, PaperNote, PaperState, QaRequest, QaResponse, ReviewContext,
+    ReviewRequest, ReviewResult, SearchResponse, Source, Summary, TranslatePageRequest,
+    TranslateRequest, TranslatedBlock, Translation, TrendingPeriod, TrendingResponse,
+    TrendingSource,
 };
 use tauri::State;
 
@@ -400,23 +401,35 @@ pub fn get_cached_review(
         .map_err(to_ipc)
 }
 
-/// Return all cached page translations for the active model and target language.
+fn page_translation_cache_model(
+    state: &AppState,
+    engine: PageTranslationEngine,
+) -> String {
+    match engine {
+        PageTranslationEngine::Fast => PageTranslation::FAST_MODEL.to_string(),
+        PageTranslationEngine::Llm => state
+            .settings
+            .shared()
+            .read()
+            .map(|config| config.cache_model_key())
+            .unwrap_or_default(),
+    }
+}
+
+/// Return all cached page translations for the selected engine, model, and target language.
 #[tauri::command]
 pub async fn get_cached_page_translations(
     state: State<'_, AppState>,
     paper_id: String,
     language: Option<OutputLanguage>,
+    engine: Option<PageTranslationEngine>,
 ) -> IpcResult<Vec<PageTranslation>> {
-    let model = state
-        .settings
-        .shared()
-        .read()
-        .map(|config| config.cache_model_key())
-        .unwrap_or_default();
+    let engine = engine.unwrap_or_default();
+    let model = page_translation_cache_model(&state, engine);
     if model.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let prompt_version = PageTranslation::prompt_version_for(language.unwrap_or_default());
+    let prompt_version = PageTranslation::prompt_version_for(language.unwrap_or_default(), engine);
     let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
         store.list_cached_page_translations(&paper_id, &model, prompt_version)
@@ -426,23 +439,20 @@ pub async fn get_cached_page_translations(
     .map_err(to_ipc)
 }
 
-/// Clear cached page translations for the active model and target language.
+/// Clear cached page translations for the selected engine, model, and target language.
 #[tauri::command]
 pub async fn clear_cached_page_translations(
     state: State<'_, AppState>,
     paper_id: String,
     language: Option<OutputLanguage>,
+    engine: Option<PageTranslationEngine>,
 ) -> IpcResult<()> {
-    let model = state
-        .settings
-        .shared()
-        .read()
-        .map(|config| config.cache_model_key())
-        .unwrap_or_default();
+    let engine = engine.unwrap_or_default();
+    let model = page_translation_cache_model(&state, engine);
     if model.trim().is_empty() {
         return Ok(());
     }
-    let prompt_version = PageTranslation::prompt_version_for(language.unwrap_or_default());
+    let prompt_version = PageTranslation::prompt_version_for(language.unwrap_or_default(), engine);
     let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
         store.clear_cached_page_translations(&paper_id, &model, prompt_version)
@@ -452,17 +462,28 @@ pub async fn clear_cached_page_translations(
     .map_err(to_ipc)
 }
 
-/// Translate one PDF page's extracted text blocks in-place and persist the result in SQLite.
+/// Translate one PDF page's extracted text blocks in-place, streaming each
+/// completed block over `on_block` and persisting the result in SQLite.
 #[tauri::command]
 pub async fn translate_pdf_page(
     state: State<'_, AppState>,
     request: TranslatePageRequest,
+    on_block: tauri::ipc::Channel<TranslatedBlock>,
     request_id: Option<String>,
 ) -> IpcResult<PageTranslation> {
     let app = state.app.clone();
+    let fast = state.fast_translator.clone();
     let store = state.store.clone();
+    let channel = on_block.clone();
     run_cancellable(&state.tasks, request_id, async move {
-        let translated = app.translate_page(request).await.map_err(to_ipc)?;
+        let translated = app
+            .translate_page_stream(fast.as_ref(), request, move |block| {
+                if let Err(error) = channel.send(block) {
+                    tracing::debug!(%error, "page translation block channel closed");
+                }
+            })
+            .await
+            .map_err(to_ipc)?;
         if !translated.blocks.is_empty() && !translated.model.trim().is_empty() {
             let for_cache = translated.clone();
             let cache_result =

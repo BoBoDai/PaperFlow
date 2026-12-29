@@ -478,6 +478,28 @@ export default function PdfPane({
           ))}
         </div>
 
+        <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-border">
+          {(
+            [
+              ['fast', t.translateEngineFast, t.translateEngineFastTitle],
+              ['llm', t.translateEngineLlm, t.translateEngineLlmTitle],
+            ] as const
+          ).map(([eng, label, title]) => (
+            <button
+              key={eng}
+              title={title}
+              className={`whitespace-nowrap px-2 py-1 text-xs transition-colors ${
+                translation.engine === eng
+                  ? 'bg-bg-hover font-medium text-accent'
+                  : 'text-fg-dim hover:bg-bg-hover hover:text-fg'
+              }`}
+              onClick={() => translation.setEngine(eng)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         {isTranslatingAny ? (
           <div className="flex shrink-0 items-center gap-1.5">
             <span className="whitespace-nowrap text-[11.5px] text-accent">

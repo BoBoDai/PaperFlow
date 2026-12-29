@@ -14,8 +14,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use paperflow_adapters::{
-    ArxivHttpClient, HuggingFaceDailyClient, OpenAiCompatibleClient, OpenAlexHttpClient,
-    PaperStore, PdfFetcher, SqlitePaperStore,
+    ArxivHttpClient, GoogleFastTranslator, HuggingFaceDailyClient, OpenAiCompatibleClient,
+    OpenAlexHttpClient, PaperStore, PdfFetcher, SqlitePaperStore,
 };
 use paperflow_usecases::App;
 use settings::SettingsManager;
@@ -29,6 +29,7 @@ static LOG_FILE: OnceLock<Mutex<File>> = OnceLock::new();
 pub struct AppState {
     pub app: Arc<App<ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient>>,
     pub huggingface: Arc<HuggingFaceDailyClient>,
+    pub fast_translator: Arc<GoogleFastTranslator>,
     pub settings: SettingsManager,
     pub pdf: Arc<PdfFetcher>,
     pub store: Arc<dyn PaperStore>,
@@ -111,6 +112,7 @@ pub fn run() {
             let arxiv = ArxivHttpClient::new().map_err(|e| e.to_string())?;
             let openalex = OpenAlexHttpClient::new().map_err(|e| e.to_string())?;
             let huggingface = HuggingFaceDailyClient::new().map_err(|e| e.to_string())?;
+            let fast_translator = GoogleFastTranslator::new().map_err(|e| e.to_string())?;
             arxiv.set_direct(settings.academic_direct());
             openalex.set_direct(settings.academic_direct());
 
@@ -134,6 +136,7 @@ pub fn run() {
             app.manage(AppState {
                 app: Arc::new(App::new(arxiv, llm, openalex)),
                 huggingface: Arc::new(huggingface),
+                fast_translator: Arc::new(fast_translator),
                 settings,
                 pdf,
                 store,

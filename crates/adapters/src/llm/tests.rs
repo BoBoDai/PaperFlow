@@ -801,6 +801,12 @@ fn parses_translated_blocks_across_formats_and_rejects_invalid_output() {
     let parsed_bare = parse_translated_blocks(bare, &[1]).expect("bare array should parse");
     assert_eq!(parsed_bare[0].text, "Title translated");
 
+    let marked = "<think>drafting</think>\n[[1]]\n第一章 引言\n[[2]]\n这是第二段的译文。\n";
+    let parsed_marked = parse_translated_blocks(marked, &[1, 2]).expect("marked output should parse");
+    assert_eq!(parsed_marked.len(), 2);
+    assert_eq!(parsed_marked[0].text, "第一章 引言");
+    assert_eq!(parsed_marked[1].text, "这是第二段的译文。");
+
     assert!(matches!(
         parse_translated_blocks("not json", &[1]),
         Err(Error::InvalidLlmOutput(_))

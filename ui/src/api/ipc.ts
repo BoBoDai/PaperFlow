@@ -18,6 +18,7 @@ import type {
   LlmSettingsView,
   OutputLanguage,
   PageTranslation,
+  PageTranslationEngine,
   Paper,
   PaperNote,
   PaperState,
@@ -32,6 +33,7 @@ import type {
   Summary,
   TranslatePageRequest,
   TranslateRequest,
+  TranslatedBlock,
   Translation,
   TrendingPeriod,
   TrendingResponse,
@@ -284,29 +286,38 @@ export async function getCachedReview(
 export async function getCachedPageTranslations(
   paperId: string,
   language: OutputLanguage = 'zh',
+  engine: PageTranslationEngine = 'fast',
 ): Promise<PageTranslation[]> {
   return invoke<PageTranslation[]>('get_cached_page_translations', {
     paperId,
     language,
+    engine,
   });
 }
 
 export async function clearCachedPageTranslations(
   paperId: string,
   language: OutputLanguage = 'zh',
+  engine: PageTranslationEngine = 'fast',
 ): Promise<void> {
   return invoke<void>('clear_cached_page_translations', {
     paperId,
     language,
+    engine,
   });
 }
 
 export async function translatePdfPage(
   request: TranslatePageRequest,
+  onBlock: (block: TranslatedBlock) => void,
   requestId?: string,
 ): Promise<PageTranslation> {
+  const channel = new Channel<TranslatedBlock>();
+  channel.onmessage = onBlock;
+
   return invoke<PageTranslation>('translate_pdf_page', {
     request,
+    onBlock: channel,
     requestId: requestId ?? null,
   });
 }

@@ -98,9 +98,10 @@ pub trait ReviewProvider {
 /// Structured page-block translation for in-place PDF overlay rendering.
 #[allow(async_fn_in_trait)]
 pub trait PageTranslationProvider {
-    async fn translate_blocks(
+    async fn translate_blocks_stream(
         &self,
         blocks: &[TranslateBlockInput],
         language: OutputLanguage,
+        on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
     ) -> Result<(Vec<TranslatedBlock>, String)>;
 }

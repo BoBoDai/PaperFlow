@@ -5,6 +5,7 @@
 //! upper layers remain testable and transport-agnostic.
 
 pub mod arxiv;
+pub mod fast_translate;
 pub mod huggingface;
 pub mod llm;
 pub mod openalex;
@@ -13,6 +14,7 @@ pub mod search;
 pub mod storage;
 
 pub use arxiv::ArxivHttpClient;
+pub use fast_translate::{FastBlockTranslator, GoogleFastTranslator};
 pub use huggingface::{HuggingFaceDailyClient, TrendingFeed};
 pub use pdf::PdfFetcher;
 pub use llm::{
