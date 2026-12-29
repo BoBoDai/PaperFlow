@@ -176,7 +176,8 @@ impl PaperSearch for OpenAlexHttpClient {
 fn build_feed_filter(interests: &[String], today: NaiveDate) -> Option<String> {
     let terms: Vec<String> = interests
         .iter()
-        .map(|interest| sanitize_filter_term(interest))
+        .map(|interest| normalize_openalex_interest(interest))
+        .map(|interest| sanitize_filter_term(&interest))
         .filter(|interest| !interest.is_empty())
         .collect();
 
@@ -189,6 +190,43 @@ fn build_feed_filter(interests: &[String], today: NaiveDate) -> Option<String> {
         terms.join("|"),
         today.format("%Y-%m-%d"),
     ))
+}
+
+/// Convert arXiv-style `cat:` / `author:` interest prefixes into clean search
+/// terms so OpenAlex fallback produces valid queries instead of literal prefix
+/// tokens.
+fn normalize_openalex_interest(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    if let Some(rest) = lower.strip_prefix("cat:") {
+        let cat = rest.trim();
+        let mapped = match cat {
+            "cs.cv" => "computer vision",
+            "cs.cl" => "natural language processing",
+            "cs.lg" | "stat.ml" => "machine learning",
+            "cs.ai" => "artificial intelligence",
+            "cs.ro" => "robotics",
+            "cs.ir" => "information retrieval",
+            "cs.cr" => "cryptography security",
+            "cs.se" => "software engineering",
+            "cs.dc" => "distributed computing",
+            "cs.gr" => "computer graphics",
+            "cs.hc" => "human computer interaction",
+            "cs.ne" => "neural networks",
+            _ => cat,
+        };
+        return mapped.to_string();
+    }
+
+    if lower.starts_with("author:") {
+        return trimmed[7..].trim().to_string();
+    }
+    if lower.starts_with("au:") {
+        return trimmed[3..].trim().to_string();
+    }
+
+    trimmed.to_string()
 }
 
 fn sanitize_filter_term(raw: &str) -> String {

@@ -13,6 +13,7 @@ import type { LibraryFilter, LibraryPaper, Paper } from '../types';
 export interface PaperFlags {
   is_saved: boolean;
   is_read: boolean;
+  last_page?: number | null;
 }
 
 export function useLibrary(isLibraryView: boolean) {
@@ -42,6 +43,7 @@ export function useLibrary(isLibraryView: boolean) {
             next[state.id] = {
               is_saved: state.is_saved,
               is_read: state.is_read,
+              last_page: state.last_page ?? next[state.id]?.last_page ?? null,
             };
           }
           return next;
@@ -68,6 +70,7 @@ export function useLibrary(isLibraryView: boolean) {
             next[row.paper.id] = {
               is_saved: row.is_saved,
               is_read: row.is_read,
+              last_page: next[row.paper.id]?.last_page ?? null,
             };
           }
           return next;
@@ -100,9 +103,21 @@ export function useLibrary(isLibraryView: boolean) {
       [paper.id]: {
         is_saved: current[paper.id]?.is_saved ?? false,
         is_read: true,
+        last_page: current[paper.id]?.last_page ?? null,
       },
     }));
     void setPaperRead(paper, true).catch(() => {});
+  }, []);
+
+  const recordLastPage = useCallback((paperId: string, page: number) => {
+    setPaperStates((current) => ({
+      ...current,
+      [paperId]: {
+        is_saved: current[paperId]?.is_saved ?? false,
+        is_read: current[paperId]?.is_read ?? true,
+        last_page: page,
+      },
+    }));
   }, []);
 
   const toggleSave = useCallback(
@@ -115,6 +130,7 @@ export function useLibrary(isLibraryView: boolean) {
           [paper.id]: {
             is_saved: nextSaved,
             is_read: current[paper.id]?.is_read ?? false,
+            last_page: current[paper.id]?.last_page ?? null,
           },
         }));
         if (isLibraryView) {
@@ -138,6 +154,7 @@ export function useLibrary(isLibraryView: boolean) {
           [paper.id]: {
             is_saved: current[paper.id]?.is_saved ?? false,
             is_read: nextRead,
+            last_page: current[paper.id]?.last_page ?? null,
           },
         }));
         if (isLibraryView) {
@@ -161,6 +178,7 @@ export function useLibrary(isLibraryView: boolean) {
     libraryError,
     syncStates,
     markReadOptimistic,
+    recordLastPage,
     toggleSave,
     toggleRead,
   };

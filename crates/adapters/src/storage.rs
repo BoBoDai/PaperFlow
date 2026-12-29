@@ -7,8 +7,8 @@ use std::sync::Mutex;
 
 use chrono::{DateTime, Utc};
 use paperflow_core::{
-    Error, LibraryFilter, LibraryPaper, Paper, PaperState, Result, ReviewContext, ReviewResult,
-    ReviewVerdict, Summary,
+    Error, LibraryFilter, LibraryPaper, Paper, PaperNote, PaperState, Result, ReviewContext,
+    ReviewResult, ReviewVerdict, Summary,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -18,6 +18,8 @@ const LIBRARY_MAX_LIMIT: usize = 200;
 pub trait PaperStore: Send + Sync {
     fn toggle_saved(&self, paper: &Paper) -> Result<bool>;
     fn set_read(&self, paper: &Paper, is_read: bool) -> Result<()>;
+    fn set_last_page(&self, paper: &Paper, page: usize) -> Result<()>;
+    fn get_last_page(&self, paper_id: &str) -> Result<Option<usize>>;
     fn get_states(&self, ids: &[String]) -> Result<Vec<PaperState>>;
     fn list_library(
         &self,
@@ -25,6 +27,15 @@ pub trait PaperStore: Send + Sync {
         query: Option<&str>,
         limit: usize,
     ) -> Result<Vec<LibraryPaper>>;
+    fn list_notes(&self, paper_id: &str) -> Result<Vec<PaperNote>>;
+    fn add_note(
+        &self,
+        paper: &Paper,
+        page: Option<usize>,
+        quote: &str,
+        note: &str,
+    ) -> Result<PaperNote>;
+    fn delete_note(&self, note_id: i64) -> Result<()>;
     fn get_cached_summary(
         &self,
         paper_id: &str,
@@ -126,9 +137,36 @@ impl SqlitePaperStore {
                  review_json TEXT NOT NULL,
                  created_at TEXT NOT NULL,
                  PRIMARY KEY (paper_id, context_kind, model, prompt_version)
-             );",
+             );
+
+             CREATE TABLE IF NOT EXISTS notes (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 paper_id TEXT NOT NULL,
+                 page INTEGER,
+                 quote TEXT NOT NULL DEFAULT '',
+                 note TEXT NOT NULL DEFAULT '',
+                 created_at TEXT NOT NULL
+             );
+
+             CREATE INDEX IF NOT EXISTS idx_notes_paper_created
+                 ON notes (paper_id, created_at DESC);",
         )
         .map_err(|e| Error::Storage(format!("failed to initialize SQLite schema: {e}")))?;
+
+        // Idempotent migration: add `last_page` column to existing databases.
+        let has_last_page = {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(papers)")
+                .map_err(|e| Error::Storage(format!("failed to inspect papers schema: {e}")))?;
+            let cols = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|e| Error::Storage(format!("failed to read papers columns: {e}")))?;
+            cols.filter_map(|c| c.ok()).any(|name| name == "last_page")
+        };
+        if !has_last_page {
+            conn.execute("ALTER TABLE papers ADD COLUMN last_page INTEGER", [])
+                .map_err(|e| Error::Storage(format!("failed to add last_page column: {e}")))?;
+        }
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -170,7 +208,147 @@ impl SqlitePaperStore {
         upsert_paper_locked(&conn, paper, is_saved, is_read)
     }
 
-    /// Fetch persisted saved/read flags for a batch of paper IDs.
+    /// Persist the last visited PDF page for `paper` and mark it as read.
+    pub fn set_last_page(&self, paper: &Paper, page: usize) -> Result<()> {
+        if page == 0 {
+            return Ok(());
+        }
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let is_saved = conn
+            .query_row(
+                "SELECT is_saved FROM papers WHERE id = ?1",
+                params![paper.id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| Error::Storage(format!("failed to query paper saved state: {e}")))?
+            .unwrap_or(0)
+            != 0;
+
+        upsert_paper_locked(&conn, paper, is_saved, true)?;
+        conn.execute(
+            "UPDATE papers SET last_page = ?2 WHERE id = ?1",
+            params![paper.id, page as i64],
+        )
+        .map_err(|e| Error::Storage(format!("failed to persist reading progress: {e}")))?;
+        Ok(())
+    }
+
+    /// Return the last visited PDF page for `paper_id`, if recorded.
+    pub fn get_last_page(&self, paper_id: &str) -> Result<Option<usize>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let page: Option<Option<i64>> = conn
+            .query_row(
+                "SELECT last_page FROM papers WHERE id = ?1",
+                params![paper_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| Error::Storage(format!("failed to query reading progress: {e}")))?;
+
+        Ok(page
+            .flatten()
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|value| *value > 0))
+    }
+
+    /// List all saved excerpts and notes for `paper_id`, newest first.
+    pub fn list_notes(&self, paper_id: &str) -> Result<Vec<PaperNote>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, paper_id, page, quote, note, created_at
+                 FROM notes
+                 WHERE paper_id = ?1
+                 ORDER BY id DESC",
+            )
+            .map_err(|e| Error::Storage(format!("failed to prepare notes query: {e}")))?;
+        let rows = stmt
+            .query_map(params![paper_id], |row| {
+                let id: i64 = row.get(0)?;
+                let paper_id: String = row.get(1)?;
+                let page: Option<i64> = row.get(2)?;
+                let quote: String = row.get(3)?;
+                let note: String = row.get(4)?;
+                let created_raw: String = row.get(5)?;
+                let created_at = DateTime::parse_from_rfc3339(&created_raw)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now());
+                Ok(PaperNote {
+                    id,
+                    paper_id,
+                    page: page
+                        .and_then(|v| usize::try_from(v).ok())
+                        .filter(|v| *v > 0),
+                    quote,
+                    note,
+                    created_at,
+                })
+            })
+            .map_err(|e| Error::Storage(format!("failed to query notes: {e}")))?;
+
+        let mut notes = Vec::new();
+        for row in rows {
+            notes.push(row.map_err(|e| Error::Storage(format!("failed to decode note: {e}")))?);
+        }
+        Ok(notes)
+    }
+
+    /// Persist a new excerpt or note on `paper`, archiving the paper record if absent.
+    pub fn add_note(
+        &self,
+        paper: &Paper,
+        page: Option<usize>,
+        quote: &str,
+        note: &str,
+    ) -> Result<PaperNote> {
+        let quote = quote.trim();
+        let note = note.trim();
+        if quote.is_empty() && note.is_empty() {
+            return Err(Error::InvalidInput("摘录和笔记不能同时为空".into()));
+        }
+
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let (is_saved, is_read) = conn
+            .query_row(
+                "SELECT is_saved, is_read FROM papers WHERE id = ?1",
+                params![paper.id],
+                |row| Ok((row.get::<_, i64>(0)? != 0, row.get::<_, i64>(1)? != 0)),
+            )
+            .optional()
+            .map_err(|e| Error::Storage(format!("failed to query paper state: {e}")))?
+            .unwrap_or((false, true));
+        upsert_paper_locked(&conn, paper, is_saved, is_read || true)?;
+
+        let created_at = Utc::now();
+        let page_db = page.filter(|p| *p > 0).map(|p| p as i64);
+        conn.execute(
+            "INSERT INTO notes (paper_id, page, quote, note, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![paper.id, page_db, quote, note, created_at.to_rfc3339()],
+        )
+        .map_err(|e| Error::Storage(format!("failed to insert note: {e}")))?;
+
+        let id = conn.last_insert_rowid();
+        Ok(PaperNote {
+            id,
+            paper_id: paper.id.clone(),
+            page: page.filter(|p| *p > 0),
+            quote: quote.to_string(),
+            note: note.to_string(),
+            created_at,
+        })
+    }
+
+    /// Delete a saved note by ID.
+    pub fn delete_note(&self, note_id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM notes WHERE id = ?1", params![note_id])
+            .map_err(|e| Error::Storage(format!("failed to delete note: {e}")))?;
+        Ok(())
+    }
+
+    /// Fetch persisted saved/read flags and reading progress for a batch of paper IDs.
     pub fn get_states(&self, ids: &[String]) -> Result<Vec<PaperState>> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -178,14 +356,18 @@ impl SqlitePaperStore {
 
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn
-            .prepare_cached("SELECT is_saved, is_read FROM papers WHERE id = ?1")
+            .prepare_cached("SELECT is_saved, is_read, last_page FROM papers WHERE id = ?1")
             .map_err(|e| Error::Storage(format!("failed to prepare state query: {e}")))?;
 
         let mut states = Vec::with_capacity(ids.len());
         for id in ids {
-            if let Some((saved, read)) = stmt
+            if let Some((saved, read, last_page)) = stmt
                 .query_row(params![id], |row| {
-                    Ok((row.get::<_, i64>(0)? != 0, row.get::<_, i64>(1)? != 0))
+                    Ok((
+                        row.get::<_, i64>(0)? != 0,
+                        row.get::<_, i64>(1)? != 0,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
                 })
                 .optional()
                 .map_err(|e| Error::Storage(format!("failed to read paper state: {e}")))?
@@ -194,6 +376,9 @@ impl SqlitePaperStore {
                     id: id.clone(),
                     is_saved: saved,
                     is_read: read,
+                    last_page: last_page
+                        .and_then(|v| usize::try_from(v).ok())
+                        .filter(|v| *v > 0),
                 });
             }
         }
@@ -392,6 +577,14 @@ impl PaperStore for SqlitePaperStore {
         Self::set_read(self, paper, is_read)
     }
 
+    fn set_last_page(&self, paper: &Paper, page: usize) -> Result<()> {
+        Self::set_last_page(self, paper, page)
+    }
+
+    fn get_last_page(&self, paper_id: &str) -> Result<Option<usize>> {
+        Self::get_last_page(self, paper_id)
+    }
+
     fn get_states(&self, ids: &[String]) -> Result<Vec<PaperState>> {
         Self::get_states(self, ids)
     }
@@ -403,6 +596,24 @@ impl PaperStore for SqlitePaperStore {
         limit: usize,
     ) -> Result<Vec<LibraryPaper>> {
         Self::list_library(self, filter, query, limit)
+    }
+
+    fn list_notes(&self, paper_id: &str) -> Result<Vec<PaperNote>> {
+        Self::list_notes(self, paper_id)
+    }
+
+    fn add_note(
+        &self,
+        paper: &Paper,
+        page: Option<usize>,
+        quote: &str,
+        note: &str,
+    ) -> Result<PaperNote> {
+        Self::add_note(self, paper, page, quote, note)
+    }
+
+    fn delete_note(&self, note_id: i64) -> Result<()> {
+        Self::delete_note(self, note_id)
     }
 
     fn get_cached_summary(
@@ -748,5 +959,47 @@ mod tests {
         assert_eq!(mode, 0o600);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn persists_reading_progress_and_notes_per_paper() {
+        let store = SqlitePaperStore::open_in_memory().expect("store should open");
+        let p1 = sample_paper("2502.0001", "Flow Matching", "Fast generative ODEs.");
+
+        assert_eq!(store.get_last_page(&p1.id).unwrap(), None);
+
+        store.set_last_page(&p1, 7).unwrap();
+        assert_eq!(store.get_last_page(&p1.id).unwrap(), Some(7));
+
+        // Toggling saved must preserve last_page and read status.
+        assert!(store.toggle_saved(&p1).unwrap());
+        let states = store.get_states(std::slice::from_ref(&p1.id)).unwrap();
+        assert_eq!(states.len(), 1);
+        assert!(states[0].is_saved);
+        assert!(states[0].is_read);
+        assert_eq!(states[0].last_page, Some(7));
+
+        // Empty quote + empty note must be rejected.
+        assert!(store.add_note(&p1, Some(3), "   ", " ").is_err());
+
+        let n1 = store
+            .add_note(&p1, Some(3), "Theorem 1", "Check boundary condition.")
+            .unwrap();
+        let n2 = store
+            .add_note(&p1, Some(7), "", "Great ablation on step count.")
+            .unwrap();
+
+        let listed = store.list_notes(&p1.id).unwrap();
+        assert_eq!(listed.len(), 2);
+        // Newest note comes first.
+        assert_eq!(listed[0].id, n2.id);
+        assert_eq!(listed[0].page, Some(7));
+        assert_eq!(listed[1].id, n1.id);
+        assert_eq!(listed[1].quote, "Theorem 1");
+
+        store.delete_note(n1.id).unwrap();
+        let after_delete = store.list_notes(&p1.id).unwrap();
+        assert_eq!(after_delete.len(), 1);
+        assert_eq!(after_delete[0].id, n2.id);
     }
 }

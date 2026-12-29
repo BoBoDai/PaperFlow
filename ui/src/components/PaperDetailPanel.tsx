@@ -1,8 +1,10 @@
+import { getCachedReview, isTauri, listPaperNotes } from '../api/ipc';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../hooks/useI18n';
 import type { PaperFlags } from '../hooks/useLibrary';
+import { formatReadingNoteMarkdown } from '../lib/exportMarkdown';
 import { formatBibtex, paperPrimaryUrl } from '../lib/papers';
-import type { Paper, Summary } from '../types';
+import type { Paper, PaperNote, ReviewResult, Summary } from '../types';
 import type { AiPanelTab } from './AiPanel';
 import SummaryBody from './SummaryBody';
 
@@ -35,8 +37,10 @@ export default function PaperDetailPanel({
   onRetrySummary,
   onOpenSettings,
 }: PaperDetailPanelProps) {
-  const { t } = useI18n();
-  const { copiedKey: copiedAction, copy } = useCopyFeedback<'link' | 'bibtex'>();
+  const { locale, t } = useI18n();
+  const { copiedKey: copiedAction, copy } = useCopyFeedback<
+    'link' | 'bibtex' | 'markdown'
+  >();
 
   if (!paper) {
     return (
@@ -50,6 +54,31 @@ export default function PaperDetailPanel({
 
   const primaryUrl = paperPrimaryUrl(paper);
 
+  const exportMarkdownNote = async () => {
+    let notes: PaperNote[] = [];
+    let review: ReviewResult | null = null;
+    if (isTauri()) {
+      try {
+        [notes, review] = await Promise.all([
+          listPaperNotes(paper.id),
+          getCachedReview(paper.id, 'full_text', locale).then(
+            (full) => full ?? getCachedReview(paper.id, 'abstract', locale),
+          ),
+        ]);
+      } catch {
+        // Notes and cached review are optional when exporting reading notes.
+      }
+    }
+    const markdown = formatReadingNoteMarkdown({
+      paper,
+      summary,
+      review,
+      notes,
+      t,
+    });
+    await copy('markdown', markdown);
+  };
+
   return (
     <section className="overflow-y-auto px-6 py-5 max-[960px]:p-4">
       <h2 className="mb-1.5 text-xl leading-snug">{paper.title}</h2>
@@ -57,6 +86,9 @@ export default function PaperDetailPanel({
         {paper.authors.join(', ')}
         {paper.venue && ` · ${paper.venue}`}
         {` · ${t.sourceLabel(paper.source)}`}
+        {flags?.last_page && flags.last_page > 1
+          ? ` · ${t.lastReadPage(flags.last_page)}`
+          : ''}
       </p>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {paper.categories.map((category) => (
@@ -112,6 +144,12 @@ export default function PaperDetailPanel({
           onClick={() => void copy('bibtex', formatBibtex(paper))}
         >
           {copiedAction === 'bibtex' ? t.copiedBibtex : t.copyBibtex}
+        </button>
+        <button
+          className="rounded-lg border border-border px-3 py-2 text-xs text-fg-dim hover:border-accent hover:text-accent"
+          onClick={() => void exportMarkdownNote()}
+        >
+          {copiedAction === 'markdown' ? t.copiedMarkdown : t.exportMarkdown}
         </button>
       </div>
       {!paper.pdf_url && (

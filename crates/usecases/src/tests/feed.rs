@@ -277,3 +277,35 @@ async fn browse_feed_dedupes_identical_translated_interests() {
         vec!["diffusion models".to_string()]
     );
 }
+
+#[tokio::test]
+async fn browse_feed_preserves_cat_and_author_prefixes() {
+    let app = app_with_llm(
+        FakeSearch::with_feed(vec![paper("2401.1", "Paper", Source::Arxiv)]),
+        FakeLlm::translating("Kaiming He"),
+        FakeSearch::with_feed(Vec::new()),
+    );
+
+    app.browse_feed(
+        &[
+            "cat:cs.CV".into(),
+            "author:Yann LeCun".into(),
+            "author:何恺明".into(),
+        ],
+        0,
+        12,
+    )
+    .await
+    .expect("feed should succeed");
+
+    // Only the CJK author name should invoke LLM translation, while keeping `author:`.
+    assert_eq!(app.llm.translate_calls(), 1);
+    assert_eq!(
+        app.arxiv.feed_requests()[0].interests,
+        vec![
+            "cat:cs.CV".to_string(),
+            "author:Yann LeCun".to_string(),
+            "author:Kaiming He".to_string(),
+        ]
+    );
+}

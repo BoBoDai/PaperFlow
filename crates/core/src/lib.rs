@@ -16,7 +16,7 @@ pub mod translate;
 
 pub use error::{Error, Result};
 pub use paper::{
-    FeedPage, LibraryFilter, LibraryPaper, Paper, PaperState, SearchResponse, Source,
+    FeedPage, LibraryFilter, LibraryPaper, Paper, PaperNote, PaperState, SearchResponse, Source,
 };
 pub use qa::{Answer, QaRequest, QaResponse, QaRole, QaScope, QaTurn};
 pub use review::{

@@ -104,13 +104,9 @@ impl PaperSearch for ArxivHttpClient {
             return Ok(Vec::new());
         }
 
-        let sanitized = sanitize_term(query);
-        if sanitized.is_empty() {
+        let Some(search_query) = format_arxiv_clause(query) else {
             return Ok(Vec::new());
-        }
-
-        // Quote the free-text query so multi-word phrases stay together.
-        let search_query = format!("all:\"{sanitized}\"");
+        };
         self.fetch(&search_query, 0, limit, false).await
     }
 
@@ -184,15 +180,64 @@ impl ArxivHttpClient {
 fn build_feed_query(interests: &[String]) -> Option<String> {
     let terms: Vec<String> = interests
         .iter()
-        .map(|interest| sanitize_term(interest))
-        .filter(|interest| !interest.is_empty())
-        .map(|interest| format!("all:\"{interest}\""))
+        .filter_map(|interest| format_arxiv_clause(interest))
         .collect();
 
     match terms.len() {
         0 => None,
         1 => Some(terms[0].clone()),
         _ => Some(format!("({})", terms.join(" OR "))),
+    }
+}
+
+/// Format an interest or search term into an arXiv query clause.
+///
+/// Supports explicit `cat:<category>` (e.g. `cat:cs.CV`) and `author:<name>` /
+/// `au:<name>` prefixes in addition to quoted full-text phrases.
+fn format_arxiv_clause(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if let Some(rest) = strip_prefix_ci(trimmed, "cat:") {
+        let cat: String = rest
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .collect();
+        return if cat.is_empty() {
+            None
+        } else {
+            Some(format!("cat:{cat}"))
+        };
+    }
+
+    if let Some(rest) = strip_prefix_ci(trimmed, "author:").or_else(|| strip_prefix_ci(trimmed, "au:")) {
+        let author = sanitize_term(rest);
+        return if author.is_empty() {
+            None
+        } else {
+            Some(format!("au:\"{author}\""))
+        };
+    }
+
+    let sanitized = sanitize_term(trimmed);
+    if sanitized.is_empty() {
+        None
+    } else {
+        Some(format!("all:\"{sanitized}\""))
+    }
+}
+
+fn strip_prefix_ci<'a>(haystack: &'a str, prefix: &str) -> Option<&'a str> {
+    if !haystack.is_char_boundary(prefix.len()) {
+        return None;
+    }
+    if haystack[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&haystack[prefix.len()..])
+    } else {
+        None
     }
 }
 

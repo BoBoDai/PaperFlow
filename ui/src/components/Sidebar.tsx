@@ -132,9 +132,13 @@ export default function Sidebar({
             ＋
           </button>
         </form>
-        {interests.length >= MAX_INTERESTS && (
+        {interests.length >= MAX_INTERESTS ? (
           <p className="mx-2.5 mt-0.5 text-[11px] text-fg-dim">
             {t.maxInterestsHint(MAX_INTERESTS)}
+          </p>
+        ) : (
+          <p className="mx-2 mt-1 mb-0 text-[10.5px] leading-snug text-fg-dim">
+            {t.addInterestHint}
           </p>
         )}
       </div>

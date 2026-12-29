@@ -17,6 +17,7 @@ import type {
   LlmSettingsView,
   OutputLanguage,
   Paper,
+  PaperNote,
   PaperState,
   ProviderProfileInfo,
   QaRequest,
@@ -191,6 +192,36 @@ export async function toggleSavePaper(paper: Paper): Promise<boolean> {
 
 export async function setPaperRead(paper: Paper, read: boolean): Promise<void> {
   return invoke<void>('set_paper_read', { paper, read });
+}
+
+export async function setPaperProgress(
+  paper: Paper,
+  page: number,
+): Promise<void> {
+  return invoke<void>('set_paper_progress', { paper, page });
+}
+
+export async function getPaperProgress(
+  paperId: string,
+): Promise<number | null> {
+  return invoke<number | null>('get_paper_progress', { paperId });
+}
+
+export async function listPaperNotes(paperId: string): Promise<PaperNote[]> {
+  return invoke<PaperNote[]>('list_paper_notes', { paperId });
+}
+
+export async function addPaperNote(
+  paper: Paper,
+  page: number | null,
+  quote: string,
+  note: string,
+): Promise<PaperNote> {
+  return invoke<PaperNote>('add_paper_note', { paper, page, quote, note });
+}
+
+export async function deletePaperNote(noteId: number): Promise<void> {
+  return invoke<void>('delete_paper_note', { noteId });
 }
 
 export async function getPaperStates(ids: string[]): Promise<PaperState[]> {

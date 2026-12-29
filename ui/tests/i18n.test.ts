@@ -91,6 +91,13 @@ describe('i18n dictionaries and negative guards', () => {
       en.themeModeLabel('dark'),
       en.themeModeLabel('paper'),
       en.switchThemeTooltip(en.themeModeLabel('paper')),
+      en.lastReadPage(7),
+      en.mdPageLabel(4),
+      en.notesCount(1),
+      en.notesCount(3),
+      en.notesAttachPage(5),
+      en.notesJumpToPage(5),
+      en.notesJumpToPageTitle(5),
       formatHealthMessage('paperflow 0.1.0 就绪', 'en'),
     ];
 

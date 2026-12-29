@@ -566,6 +566,7 @@ export default function App() {
             summaryState.selected &&
             void summaryState.openPaper(summaryState.selected, true)
           }
+          onProgressSaved={library.recordLastPage}
           onClose={() => setReaderOpen(false)}
         />
       )}
@@ -581,6 +582,7 @@ export default function App() {
           summaryBusy={false}
           summaryError={null}
           onRetrySummary={() => {}}
+          onProgressSaved={library.recordLastPage}
           onClose={() => setLocalPdf(null)}
         />
       )}

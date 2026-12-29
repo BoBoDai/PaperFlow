@@ -54,6 +54,7 @@ export interface Messages {
   allInterests: string;
   removeInterestAria: (interest: string) => string;
   addInterestPlaceholder: string;
+  addInterestHint: string;
   maxInterestsHint: (max: number) => string;
   openLocalPdf: string;
   localPdfTooLarge: string;
@@ -107,6 +108,16 @@ export interface Messages {
   copyLink: string;
   copiedBibtex: string;
   copyBibtex: string;
+  copiedMarkdown: string;
+  exportMarkdown: string;
+  lastReadPage: (page: number) => string;
+  mdSummaryHeading: string;
+  mdDetailedHeading: string;
+  mdKeyPointsHeading: string;
+  mdReviewHeading: string;
+  mdNotesHeading: string;
+  mdBibtexHeading: string;
+  mdPageLabel: (page: number) => string;
   noPdfAvailable: string;
   abstractHeading: string;
   llmAnalysisHeading: string;
@@ -152,6 +163,21 @@ export interface Messages {
   tabChat: string;
   tabSummary: string;
   tabReview: string;
+  tabNotes: string;
+  saveExcerpt: string;
+  notesExportBtn: string;
+  notesCount: (count: number) => string;
+  notesQuoteLabel: string;
+  notesClearQuote: string;
+  notesPlaceholder: string;
+  notesSaveBtn: string;
+  notesSavingBtn: string;
+  notesAttachPage: (page: number) => string;
+  notesEmpty: string;
+  notesJumpToPage: (page: number) => string;
+  notesJumpToPageTitle: (page: number) => string;
+  notesDeleteBtn: string;
+  notesLoading: string;
   retrySummary: string;
   noSummaryYet: string;
   scopeCurrentPage: string;
@@ -329,7 +355,8 @@ const zh: Messages = {
   interestsHeading: '兴趣',
   allInterests: '全部兴趣',
   removeInterestAria: (interest) => `删除兴趣 ${interest}`,
-  addInterestPlaceholder: '添加英文兴趣…',
+  addInterestPlaceholder: '主题 / cat:cs.CV / author:…',
+  addInterestHint: '支持关键词、cat:cs.CV、author:作者名',
   maxInterestsHint: (max) => `最多 ${max} 个兴趣`,
   openLocalPdf: '打开本地 PDF',
   localPdfTooLarge: '本地 PDF 超过 32 MiB 上限，无法打开。',
@@ -381,6 +408,16 @@ const zh: Messages = {
   copyLink: '复制链接',
   copiedBibtex: '已复制 BibTeX',
   copyBibtex: '复制 BibTeX',
+  copiedMarkdown: '已复制 MD',
+  exportMarkdown: '导出 MD',
+  lastReadPage: (page) => `上次读到第 ${page} 页`,
+  mdSummaryHeading: '核心摘要',
+  mdDetailedHeading: '详细分析',
+  mdKeyPointsHeading: '核心要点',
+  mdReviewHeading: '三视角审稿',
+  mdNotesHeading: '摘录与笔记',
+  mdBibtexHeading: 'BibTeX 引用',
+  mdPageLabel: (page) => `第 ${page} 页`,
   noPdfAvailable: '该论文没有可用的 PDF 链接。',
   abstractHeading: '摘要',
   llmAnalysisHeading: 'LLM 分析',
@@ -427,6 +464,21 @@ const zh: Messages = {
   tabChat: '问答',
   tabSummary: '分析',
   tabReview: '审稿',
+  tabNotes: '笔记',
+  saveExcerpt: '摘录笔记',
+  notesExportBtn: '导出精读 MD',
+  notesCount: (count) => `${count} 条笔记`,
+  notesQuoteLabel: '摘录原文',
+  notesClearQuote: '清除摘录',
+  notesPlaceholder: '写下批注、公式理解或复现要点…（Cmd/Ctrl+Enter 保存）',
+  notesSaveBtn: '保存笔记',
+  notesSavingBtn: '保存中…',
+  notesAttachPage: (page) => `关联第 ${page} 页`,
+  notesEmpty: '还没有笔记。选中 PDF 文字后可点击「摘录笔记」，或在上方直接记录。',
+  notesJumpToPage: (page) => `第 ${page} 页`,
+  notesJumpToPageTitle: (page) => `跳转到第 ${page} 页`,
+  notesDeleteBtn: '删除',
+  notesLoading: '正在加载笔记…',
   retrySummary: '重试分析',
   noSummaryYet: '尚未生成分析。',
   scopeCurrentPage: '当前页',
@@ -665,7 +717,8 @@ const en: Messages = {
   interestsHeading: 'Interests',
   allInterests: 'All interests',
   removeInterestAria: (interest) => `Remove interest ${interest}`,
-  addInterestPlaceholder: 'Add topic…',
+  addInterestPlaceholder: 'Topic / cat:cs.CV / author:…',
+  addInterestHint: 'Supports topics, cat:cs.CV, author:Name',
   maxInterestsHint: (max) => `Up to ${max} topics`,
   openLocalPdf: 'Open local PDF',
   localPdfTooLarge: 'Local PDF exceeds the 32 MiB limit.',
@@ -720,6 +773,16 @@ const en: Messages = {
   copyLink: 'Copy link',
   copiedBibtex: 'BibTeX copied',
   copyBibtex: 'Copy BibTeX',
+  copiedMarkdown: 'MD copied',
+  exportMarkdown: 'Export MD',
+  lastReadPage: (page) => `Last read p. ${page}`,
+  mdSummaryHeading: 'Summary',
+  mdDetailedHeading: 'Detailed Analysis',
+  mdKeyPointsHeading: 'Key Points',
+  mdReviewHeading: 'Critical Review',
+  mdNotesHeading: 'Excerpts & Notes',
+  mdBibtexHeading: 'BibTeX',
+  mdPageLabel: (page) => `Page ${page}`,
   noPdfAvailable: 'No PDF link is available for this paper.',
   abstractHeading: 'Abstract',
   llmAnalysisHeading: 'LLM Analysis',
@@ -766,6 +829,22 @@ const en: Messages = {
   tabChat: 'Q&A',
   tabSummary: 'Summary',
   tabReview: 'Review',
+  tabNotes: 'Notes',
+  saveExcerpt: 'Save excerpt',
+  notesExportBtn: 'Export MD',
+  notesCount: (count) => `${count} ${count === 1 ? 'note' : 'notes'}`,
+  notesQuoteLabel: 'Quoted excerpt',
+  notesClearQuote: 'Clear excerpt',
+  notesPlaceholder: 'Write annotations, derivations, or takeaways… (Cmd/Ctrl+Enter to save)',
+  notesSaveBtn: 'Save note',
+  notesSavingBtn: 'Saving…',
+  notesAttachPage: (page) => `Attach p. ${page}`,
+  notesEmpty:
+    'No notes yet. Select text in the PDF and click "Save excerpt", or write a note above.',
+  notesJumpToPage: (page) => `p. ${page}`,
+  notesJumpToPageTitle: (page) => `Jump to page ${page}`,
+  notesDeleteBtn: 'Delete',
+  notesLoading: 'Loading notes…',
   retrySummary: 'Retry analysis',
   noSummaryYet: 'No analysis generated yet.',
   scopeCurrentPage: 'Current page',

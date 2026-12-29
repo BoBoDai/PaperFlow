@@ -108,6 +108,27 @@ fn feed_query_is_none_without_interests() {
 }
 
 #[test]
+fn feed_query_maps_category_and_author_prefixes_natively() {
+    assert_eq!(
+        build_feed_query(&[
+            "cat:cs.CV".into(),
+            "author:Kaiming He".into(),
+            "au:Yann LeCun".into(),
+            "diffusion models".into(),
+        ]),
+        Some(
+            r#"(cat:cs.CV OR au:"Kaiming He" OR au:"Yann LeCun" OR all:"diffusion models")"#
+                .to_string()
+        )
+    );
+    assert_eq!(
+        build_feed_query(&["CAT:cs.LG".into()]),
+        Some("cat:cs.LG".to_string())
+    );
+    assert_eq!(build_feed_query(&["cat:   ".into(), "author:".into()]), None);
+}
+
+#[test]
 fn upgrades_http_arxiv_pdf_link_and_allows_paper_titled_error() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
     <feed xmlns="http://www.w3.org/2005/Atom">

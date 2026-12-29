@@ -51,6 +51,18 @@ export interface PaperState {
   id: string;
   is_saved: boolean;
   is_read: boolean;
+  last_page?: number | null;
+}
+
+/** 对应 `paperflow_core::PaperNote` */
+export interface PaperNote {
+  id: number;
+  paper_id: string;
+  page?: number | null;
+  quote: string;
+  note: string;
+  /** RFC3339 */
+  created_at: string;
 }
 
 /** 对应 `paperflow_core::LibraryPaper` */

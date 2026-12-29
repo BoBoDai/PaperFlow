@@ -13,7 +13,7 @@ use paperflow_adapters::{
     provider_catalog,
 };
 use paperflow_core::{
-    FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, Paper, PaperState, QaRequest,
+    FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, Paper, PaperNote, PaperState, QaRequest,
     QaResponse, ReviewContext, ReviewRequest, ReviewResult, SearchResponse, Source, Summary,
     TranslateRequest, Translation,
 };
@@ -246,6 +246,55 @@ pub fn toggle_save_paper(state: State<'_, AppState>, paper: Paper) -> IpcResult<
 #[tauri::command]
 pub fn set_paper_read(state: State<'_, AppState>, paper: Paper, read: bool) -> IpcResult<()> {
     state.store.set_read(&paper, read).map_err(to_ipc)
+}
+
+/// Persist the last visited PDF page for a paper.
+#[tauri::command]
+pub fn set_paper_progress(
+    state: State<'_, AppState>,
+    paper: Paper,
+    page: usize,
+) -> IpcResult<()> {
+    state.store.set_last_page(&paper, page).map_err(to_ipc)
+}
+
+/// Return the last visited PDF page for a paper, if saved.
+#[tauri::command]
+pub fn get_paper_progress(
+    state: State<'_, AppState>,
+    paper_id: String,
+) -> IpcResult<Option<usize>> {
+    state.store.get_last_page(&paper_id).map_err(to_ipc)
+}
+
+/// List all saved excerpts and notes for a paper, newest first.
+#[tauri::command]
+pub fn list_paper_notes(
+    state: State<'_, AppState>,
+    paper_id: String,
+) -> IpcResult<Vec<PaperNote>> {
+    state.store.list_notes(&paper_id).map_err(to_ipc)
+}
+
+/// Add an excerpt or note to a paper in the local SQLite library.
+#[tauri::command]
+pub fn add_paper_note(
+    state: State<'_, AppState>,
+    paper: Paper,
+    page: Option<usize>,
+    quote: String,
+    note: String,
+) -> IpcResult<PaperNote> {
+    state
+        .store
+        .add_note(&paper, page, &quote, &note)
+        .map_err(to_ipc)
+}
+
+/// Delete a saved paper note by ID.
+#[tauri::command]
+pub fn delete_paper_note(state: State<'_, AppState>, note_id: i64) -> IpcResult<()> {
+    state.store.delete_note(note_id).map_err(to_ipc)
 }
 
 /// Look up persisted saved/read flags for a list of paper IDs.

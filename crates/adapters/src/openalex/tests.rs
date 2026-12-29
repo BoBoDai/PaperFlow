@@ -136,6 +136,26 @@ fn feed_filter_is_none_without_interests() {
 }
 
 #[test]
+fn feed_filter_normalizes_arxiv_category_and_author_prefixes() {
+    let today = NaiveDate::from_ymd_opt(2026, 10, 20).expect("valid date");
+    let filter = build_feed_filter(
+        &[
+            "cat:cs.CV".into(),
+            "author:Kaiming He".into(),
+            "au:Yann LeCun".into(),
+        ],
+        today,
+    )
+    .expect("filter should be built");
+
+    assert_eq!(
+        filter,
+        "title_and_abstract.search:computer vision|Kaiming He|Yann LeCun,\
+         to_publication_date:2026-10-20"
+    );
+}
+
+#[test]
 fn handles_null_author_and_prefers_direct_location_pdf_url() {
     let json = r#"{
       "results": [{

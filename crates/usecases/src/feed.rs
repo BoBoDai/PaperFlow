@@ -110,11 +110,25 @@ impl<A: PaperSearch, L: LlmProvider, O: PaperSearch> App<A, L, O> {
     }
 
     async fn translate_interests(&self, interests: &[String]) -> Result<Vec<String>> {
-        try_join_all(
-            interests
-                .iter()
-                .map(|interest| self.effective_query(interest)),
-        )
+        try_join_all(interests.iter().map(|interest| async move {
+            let trimmed = interest.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            // Keep structured arXiv category / author prefixes intact.
+            if lower.starts_with("cat:") {
+                return Ok(trimmed.to_string());
+            }
+            if lower.starts_with("author:") {
+                let name = trimmed[7..].trim();
+                let translated = self.effective_query(name).await?;
+                return Ok(format!("author:{translated}"));
+            }
+            if lower.starts_with("au:") {
+                let name = trimmed[3..].trim();
+                let translated = self.effective_query(name).await?;
+                return Ok(format!("author:{translated}"));
+            }
+            self.effective_query(trimmed).await
+        }))
         .await
     }
 }

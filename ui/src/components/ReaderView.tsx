@@ -8,7 +8,12 @@ import {
 } from 'react';
 
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { downloadPdf } from '../api/ipc';
+import {
+  downloadPdf,
+  getPaperProgress,
+  isTauri,
+  setPaperProgress,
+} from '../api/ipc';
 import { useI18n } from '../hooks/useI18n';
 import { ipcErrorMessage } from '../lib/ipcError';
 import { PDF_DOCUMENT_OPTIONS, pdfjs } from '../lib/pdfjs';
@@ -26,6 +31,7 @@ interface ReaderViewProps {
   summaryBusy: boolean;
   summaryError: string | null;
   onRetrySummary: () => void;
+  onProgressSaved?: (paperId: string, page: number) => void;
   onClose: () => void;
 }
 
@@ -106,6 +112,7 @@ export default function ReaderView({
   summaryBusy,
   summaryError,
   onRetrySummary,
+  onProgressSaved,
   onClose,
 }: ReaderViewProps) {
   const { t } = useI18n();
@@ -126,6 +133,7 @@ export default function ReaderView({
   const pageTextCache = useRef(new Map<number, string>());
   const fullTextRef = useRef<string | null>(null);
   const fullTextPromiseRef = useRef<Promise<string> | null>(null);
+  const progressLoadedRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -144,6 +152,7 @@ export default function ReaderView({
     pageTextCache.current.clear();
     fullTextRef.current = null;
     fullTextPromiseRef.current = null;
+    progressLoadedRef.current = false;
 
     void (async () => {
       try {
@@ -180,6 +189,24 @@ export default function ReaderView({
 
         setDoc(loaded);
         setNumPages(loaded.numPages);
+
+        if (isTauri()) {
+          try {
+            const savedPage = await getPaperProgress(paper.id);
+            if (
+              !cancelled &&
+              savedPage != null &&
+              savedPage >= 1 &&
+              savedPage <= loaded.numPages
+            ) {
+              setPage(savedPage);
+            }
+          } catch {
+            // Reading progress restoration is best-effort.
+          }
+        }
+        if (cancelled) return;
+        progressLoadedRef.current = true;
         setStatus('ready');
 
         loaded
@@ -205,6 +232,21 @@ export default function ReaderView({
       void loadingTask?.destroy();
     };
   }, [paper.id, paper.pdf_url, initialPdfBuffer, reloadToken]);
+
+  useEffect(() => {
+    if (status !== 'ready' || !progressLoadedRef.current || !isTauri()) return;
+    if (page < 1) return;
+    const timer = window.setTimeout(() => {
+      void setPaperProgress(paper, page)
+        .then(() => {
+          onProgressSaved?.(paper.id, page);
+        })
+        .catch(() => {
+          // Best-effort reading progress persistence.
+        });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [paper, page, status, onProgressSaved]);
 
   const clearSelection = useCallback(() => {
     setSelectionText('');
@@ -499,6 +541,7 @@ export default function ReaderView({
             pdfFailed={status === 'error'}
             selectionText={selectionText}
             onClearSelection={clearSelection}
+            onJumpToPage={setPage}
             getPageText={getPageText}
             getFullText={getFullText}
           />

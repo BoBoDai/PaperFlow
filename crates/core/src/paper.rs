@@ -74,6 +74,20 @@ pub struct PaperState {
     pub id: String,
     pub is_saved: bool,
     pub is_read: bool,
+    #[serde(default)]
+    pub last_page: Option<usize>,
+}
+
+/// A saved PDF excerpt or user note attached to a paper.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaperNote {
+    pub id: i64,
+    pub paper_id: String,
+    #[serde(default)]
+    pub page: Option<usize>,
+    pub quote: String,
+    pub note: String,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Paper paired with its persisted library flags.

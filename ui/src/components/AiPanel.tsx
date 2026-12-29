@@ -10,10 +10,11 @@ import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../hooks/useI18n';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type { Paper, QaScope, QaTurn, Summary, Translation } from '../types';
+import NotesTab from './NotesTab';
 import ReviewTab from './ReviewTab';
 import SummaryBody from './SummaryBody';
 
-export type AiPanelTab = 'chat' | 'summary' | 'review';
+export type AiPanelTab = 'chat' | 'summary' | 'review' | 'notes';
 
 interface AiPanelProps {
   paper: Paper;
@@ -28,6 +29,7 @@ interface AiPanelProps {
   pdfFailed: boolean;
   selectionText: string;
   onClearSelection: () => void;
+  onJumpToPage: (page: number) => void;
   getPageText: (page: number) => Promise<string>;
   getFullText: (
     onProgress: (done: number, total: number) => void,
@@ -71,11 +73,14 @@ export default function AiPanel({
   pdfFailed,
   selectionText,
   onClearSelection,
+  onJumpToPage,
   getPageText,
   getFullText,
 }: AiPanelProps) {
   const { locale, t } = useI18n();
   const [tab, setTab] = useState<AiPanelTab>(initialTab);
+  const [draftQuote, setDraftQuote] = useState('');
+  const [draftQuotePage, setDraftQuotePage] = useState<number | null>(null);
   const [scope, setScope] = useState<'current_page' | 'full_paper'>(
     'current_page',
   );
@@ -112,8 +117,17 @@ export default function AiPanel({
   }, []);
 
   useEffect(() => {
-    if (selectionText) setTab('chat');
-  }, [selectionText]);
+    if (selectionText && tab !== 'notes') setTab('chat');
+  }, [selectionText, tab]);
+
+  const captureSelectionAsNote = () => {
+    const quote = selectionText.trim();
+    if (!quote) return;
+    setDraftQuote(quote);
+    setDraftQuotePage(pdfReady && currentPage > 0 ? currentPage : null);
+    onClearSelection();
+    setTab('notes');
+  };
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
@@ -449,7 +463,46 @@ export default function AiPanel({
         >
           {t.tabReview}
         </button>
+        <button
+          className={`flex-1 border-b-2 px-3 py-2.5 text-[13px] ${
+            tab === 'notes'
+              ? 'border-accent text-fg'
+              : 'border-transparent text-fg-dim'
+          }`}
+          onClick={() => setTab('notes')}
+        >
+          {t.tabNotes}
+        </button>
       </div>
+
+      {tab === 'notes' && selectionText.trim() && (
+        <div className="mx-3.5 mt-2 flex items-center justify-between gap-2 rounded-lg border border-dashed border-accent px-2.5 py-1.5 text-xs text-fg-dim">
+          <span className="truncate">
+            {t.selectionCount(selectionText.length)}
+          </span>
+          <button
+            className="shrink-0 rounded-md border border-accent px-2.5 py-0.5 text-xs text-accent hover:bg-bg-hover"
+            onClick={captureSelectionAsNote}
+          >
+            {t.saveExcerpt}
+          </button>
+        </div>
+      )}
+
+      <NotesTab
+        paper={paper}
+        active={tab === 'notes'}
+        currentPage={currentPage}
+        pdfReady={pdfReady}
+        summary={summary}
+        draftQuote={draftQuote}
+        draftQuotePage={draftQuotePage}
+        onClearDraftQuote={() => {
+          setDraftQuote('');
+          setDraftQuotePage(null);
+        }}
+        onJumpToPage={onJumpToPage}
+      />
 
       <ReviewTab
         paper={paper}
@@ -639,9 +692,16 @@ export default function AiPanel({
                 <span className="truncate">
                   {t.selectionCount(selectionText.length)}
                 </span>
-                <div className="flex shrink-0 gap-1.5">
+                <div className="flex shrink-0 flex-wrap gap-1.5">
                   <button
-                    className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+                    className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+                    disabled={!selectionText.trim()}
+                    onClick={captureSelectionAsNote}
+                  >
+                    {t.saveExcerpt}
+                  </button>
+                  <button
+                    className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
                     disabled={
                       busy || translationBusy || !selectionText.trim()
                     }
@@ -650,7 +710,7 @@ export default function AiPanel({
                     {translationBusy ? t.translating : t.translate}
                   </button>
                   <button
-                    className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+                    className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
                     disabled={busy || translationBusy || !pdfReady}
                     onClick={() => void send('', 'selection')}
                   >
