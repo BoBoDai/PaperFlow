@@ -555,7 +555,7 @@ export default function PdfPane({
 
       <div
         ref={scrollContainerRef}
-        className="flex flex-1 items-start justify-center overflow-auto bg-[#0b0d12] p-4"
+        className="flex flex-1 items-start justify-center overflow-auto bg-bg-hover p-4"
         onMouseUp={handleSelection}
         onKeyUp={handleSelection}
       >

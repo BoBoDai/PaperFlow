@@ -22,8 +22,10 @@ import {
 import { useI18n } from './hooks/useI18n';
 import { useLibrary } from './hooks/useLibrary';
 import { usePaperSummary } from './hooks/usePaperSummary';
+import { useTheme } from './hooks/useTheme';
 import { formatHealthMessage } from './lib/i18n';
 import { ipcErrorMessage } from './lib/ipcError';
+import type { ThemeMode } from './lib/theme';
 import {
   MAX_LOCAL_PDF_BYTES,
   containsCjk,
@@ -34,8 +36,16 @@ import type { LibraryFilter, LlmSettingsView, Paper } from './types';
 
 type Conn = 'checking' | 'ok' | 'error';
 
+const THEME_ICON: Record<ThemeMode, string> = {
+  system: '◐',
+  light: '☀',
+  dark: '☾',
+  paper: '◫',
+};
+
 export default function App() {
   const { locale, t } = useI18n();
+  const { theme, cycle: cycleThemeMode } = useTheme();
   const [conn, setConn] = useState<Conn>('checking');
   const [connMsg, setConnMsg] = useState('');
 
@@ -203,6 +213,15 @@ export default function App() {
               title={t.currentModelTooltip}
             >
               {activeProviderName || t.unconfiguredModel}
+            </button>
+            <button
+              className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+              onClick={cycleThemeMode}
+              title={t.switchThemeTooltip(t.themeModeLabel(theme))}
+              aria-label={t.switchThemeTooltip(t.themeModeLabel(theme))}
+            >
+              <span aria-hidden="true">{THEME_ICON[theme]}</span>
+              <span>{t.themeModeLabel(theme)}</span>
             </button>
             <button
               className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:bg-bg-hover hover:text-fg"

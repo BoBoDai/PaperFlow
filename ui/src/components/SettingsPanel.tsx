@@ -16,9 +16,11 @@ import {
   testLlmConnection,
 } from '../api/ipc';
 import { useI18n } from '../hooks/useI18n';
+import { useTheme } from '../hooks/useTheme';
 import type { Locale } from '../lib/i18n';
 import { formatLlmError, ipcErrorMessage } from '../lib/ipcError';
 import { reorderList } from '../lib/list';
+import { THEME_ORDER } from '../lib/theme';
 import type {
   ConnectionTestResult,
   LlmCompat,
@@ -96,6 +98,7 @@ export default function SettingsPanel({
   onSaved,
 }: SettingsPanelProps) {
   const { locale, setLocale, t } = useI18n();
+  const { theme, setTheme } = useTheme();
   const [settings, setSettings] = useState<LlmSettingsView | null>(null);
   const [catalog, setCatalog] = useState<ProviderProfileInfo[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -751,6 +754,8 @@ export default function SettingsPanel({
                   </span>
                   <span className="truncate text-[11px] text-fg-dim">
                     {locale === 'zh' ? t.languageZhOption : t.languageEnOption}
+                    {' · '}
+                    {t.themeModeLabel(theme)}
                   </span>
                 </span>
               </button>
@@ -804,6 +809,29 @@ export default function SettingsPanel({
                       <option value="en">{t.languageEnOption}</option>
                     </select>
                   </label>
+                </SettingsCard>
+
+                <SettingsCard
+                  title={t.appearanceCardTitle}
+                  description={t.appearanceCardDesc}
+                >
+                  <div className="grid grid-cols-4 gap-2">
+                    {THEME_ORDER.map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                          theme === mode
+                            ? 'border-accent bg-bg-hover text-accent'
+                            : 'border-border text-fg-dim hover:border-accent hover:text-fg'
+                        }`}
+                        onClick={() => setTheme(mode)}
+                        aria-pressed={theme === mode}
+                      >
+                        {t.themeModeLabel(mode)}
+                      </button>
+                    ))}
+                  </div>
                 </SettingsCard>
               </div>
             ) : page === 'network' ? (

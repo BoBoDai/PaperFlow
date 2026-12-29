@@ -86,6 +86,11 @@ describe('i18n dictionaries and negative guards', () => {
       en.thinkingModeValue('default'),
       en.thinkingModeValue('disabled'),
       en.thinkingModeValue('adaptive'),
+      en.themeModeLabel('system'),
+      en.themeModeLabel('light'),
+      en.themeModeLabel('dark'),
+      en.themeModeLabel('paper'),
+      en.switchThemeTooltip(en.themeModeLabel('paper')),
       formatHealthMessage('paperflow 0.1.0 就绪', 'en'),
     ];
 

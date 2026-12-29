@@ -18,7 +18,7 @@
 }
 
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme]) {
     --color-bg: #ffffff;
     --color-bg-raised: #f7f8fa;
     --color-bg-hover: #eef0f4;
@@ -31,15 +31,60 @@
   }
 }
 
+:root[data-theme='dark'] {
+  --color-bg: #12141a;
+  --color-bg-raised: #191c24;
+  --color-bg-hover: #21252f;
+  --color-border: #2a2f3a;
+  --color-fg: #e6e8ee;
+  --color-fg-dim: #9aa1b1;
+  --color-accent: #6ea8fe;
+  --color-danger: #ff7a7a;
+  --color-ok: #5fd38d;
+}
+
+:root[data-theme='light'] {
+  --color-bg: #ffffff;
+  --color-bg-raised: #f7f8fa;
+  --color-bg-hover: #eef0f4;
+  --color-border: #e2e5ea;
+  --color-fg: #1a1d24;
+  --color-fg-dim: #6a7280;
+  --color-accent: #2563eb;
+  --color-danger: #d92d20;
+  --color-ok: #12805c;
+}
+
+:root[data-theme='paper'] {
+  --color-bg: #f6f1e7;
+  --color-bg-raised: #efe8da;
+  --color-bg-hover: #e5dccb;
+  --color-border: #d8cdb8;
+  --color-fg: #2b241b;
+  --color-fg-dim: #6e6252;
+  --color-accent: #9a5b13;
+  --color-danger: #c0392b;
+  --color-ok: #2d7a4f;
+}
+
 @layer base {
   :root {
     color-scheme: dark;
   }
 
   @media (prefers-color-scheme: light) {
-    :root {
+    :root:not([data-theme]) {
       color-scheme: light;
     }
+  }
+
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+  }
+
+  :root[data-theme='light'],
+  :root[data-theme='paper'] {
+    color-scheme: light;
   }
 
   html,

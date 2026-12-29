@@ -6,6 +6,7 @@ import type {
   Stance,
   ThinkingMode,
 } from '../types';
+import type { ThemeMode } from './theme';
 
 export type Locale = 'zh' | 'en';
 
@@ -238,6 +239,10 @@ export interface Messages {
   interfaceLanguageDesc: string;
   languageZhOption: string;
   languageEnOption: string;
+  appearanceCardTitle: string;
+  appearanceCardDesc: string;
+  themeModeLabel: (mode: ThemeMode) => string;
+  switchThemeTooltip: (currentLabel: string) => string;
   generalFooterHint: string;
   networkTitle: string;
   academicDirectLabel: string;
@@ -545,7 +550,22 @@ const zh: Messages = {
   interfaceLanguageDesc: '控制导航、阅读器工具栏、审稿面板与设置页文案。',
   languageZhOption: '简体中文',
   languageEnOption: 'English',
-  generalFooterHint: '语言设置修改后立即生效。',
+  appearanceCardTitle: '界面样式',
+  appearanceCardDesc: '在浅色、深色、护眼纸感或跟随系统之间切换，立即生效。',
+  themeModeLabel: (mode) => {
+    switch (mode) {
+      case 'light':
+        return '浅色';
+      case 'dark':
+        return '深色';
+      case 'paper':
+        return '护眼纸感';
+      default:
+        return '跟随系统';
+    }
+  },
+  switchThemeTooltip: (currentLabel) => `切换界面样式（当前：${currentLabel}）`,
+  generalFooterHint: '语言与界面样式修改后立即生效。',
   networkTitle: '网络',
   academicDirectLabel: '学术源直连',
   systemProxyLabel: '跟随系统代理',
@@ -881,7 +901,24 @@ const en: Messages = {
     'Applies to navigation, PDF reader controls, review panel, and settings.',
   languageZhOption: 'Simplified Chinese (简体中文)',
   languageEnOption: 'English',
-  generalFooterHint: 'Language changes take effect immediately.',
+  appearanceCardTitle: 'Appearance',
+  appearanceCardDesc:
+    'Choose System, Light, Dark, or Warm Paper; changes apply immediately.',
+  themeModeLabel: (mode) => {
+    switch (mode) {
+      case 'light':
+        return 'Light';
+      case 'dark':
+        return 'Dark';
+      case 'paper':
+        return 'Warm Paper';
+      default:
+        return 'System';
+    }
+  },
+  switchThemeTooltip: (currentLabel) =>
+    `Switch appearance (current: ${currentLabel})`,
+  generalFooterHint: 'Language and appearance changes take effect immediately.',
   networkTitle: 'Network',
   academicDirectLabel: 'Direct academic access',
   systemProxyLabel: 'Follow system proxy',
