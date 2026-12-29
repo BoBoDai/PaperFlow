@@ -21,6 +21,7 @@ export interface NormalizedRect {
 
 export type PdfBlockKind = 'heading' | 'paragraph' | 'caption';
 export type PdfBlockAlign = 'left' | 'center';
+export type PdfFontStyle = 'serif' | 'sans' | 'mono';
 
 /** Layout-grouped translatable text block in normalized [0..1] page coordinates. */
 export interface PdfTextBlock {
@@ -42,6 +43,10 @@ export interface PdfTextBlock {
   lineCount: number;
   /** True when the source font appears bold (e.g., section headings). */
   isBold: boolean;
+  /** True when the source font appears italic/oblique (e.g., subsection headings). */
+  isItalic: boolean;
+  /** Dominant font family style inferred from the source PDF font metadata. */
+  fontStyle: PdfFontStyle;
   /** Preserved horizontal alignment within the source column. */
   align: PdfBlockAlign;
   text: string;
@@ -58,6 +63,9 @@ interface VisualLine {
   mathChars: number;
   totalChars: number;
   boldChars: number;
+  italicChars: number;
+  sansChars: number;
+  monoChars: number;
   /** Number of disjoint sibling visual lines sharing this same baseline band. */
   baselinePeers: number;
 }
@@ -73,6 +81,13 @@ const MATH_FONT_RE =
   /(?:cmmi|cmsy|cmex|msam|msbm|eufm|eusm|mtmi|mtsy|txmi|pxmi|rtxmi|stix|symbol|math)/i;
 
 const BOLD_FONT_RE = /(?:bold|cmbx|bx\d|demi|semibold|heavy|-bd\b)/i;
+
+const ITALIC_FONT_RE = /(?:italic|oblique|cmti|cmsl|ti\d|-it\b|slant)/i;
+
+const MONO_FONT_RE = /(?:mono|courier|cmtt|consolas|menlo|inconsolata|code)/i;
+
+const SANS_FONT_RE =
+  /(?:sans|helvetica|arial|cmss|sfss|inter|roboto|calibri|gothic|myriad|futura|avenir|open\s*sans)/i;
 
 const MATH_SYMBOL_RE = /[∑∏∫∂∇∈∉∋∀∃≤≥≠≈≡∝×÷±∓∞√→←↔⇒⇔α-ωΑ-Ω⟨⟩‖]/g;
 
@@ -224,6 +239,8 @@ export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
       fontRatio: draft.fontHeight,
       lineCount: draft.lineCount,
       isBold: draft.isBold,
+      isItalic: draft.isItalic,
+      fontStyle: draft.fontStyle,
       align: isCentered ? 'center' : 'left',
       text,
       kind,
@@ -307,6 +324,35 @@ function isBoldItem(item: RawPdfTextItem): boolean {
   return false;
 }
 
+function isItalicItem(item: RawPdfTextItem): boolean {
+  if (item.fontName && ITALIC_FONT_RE.test(item.fontName)) return true;
+  if (item.fontFamily && ITALIC_FONT_RE.test(item.fontFamily)) return true;
+  return false;
+}
+
+function isMonoItem(item: RawPdfTextItem): boolean {
+  if (item.fontFamily && MONO_FONT_RE.test(item.fontFamily)) return true;
+  if (item.fontName && MONO_FONT_RE.test(item.fontName)) return true;
+  return false;
+}
+
+function isSansItem(item: RawPdfTextItem): boolean {
+  if (item.fontFamily && SANS_FONT_RE.test(item.fontFamily)) return true;
+  if (item.fontName && SANS_FONT_RE.test(item.fontName)) return true;
+  return false;
+}
+
+function resolveFontStyle(
+  totalChars: number,
+  monoChars: number,
+  sansChars: number,
+): PdfFontStyle {
+  if (totalChars <= 0) return 'serif';
+  if (monoChars / totalChars >= 0.5) return 'mono';
+  if (sansChars / totalChars >= 0.5) return 'sans';
+  return 'serif';
+}
+
 function groupItemsIntoLines(
   items: RawPdfTextItem[],
   gutterX: number | null,
@@ -329,6 +375,9 @@ function groupItemsIntoLines(
       ? nonSpaceLen
       : (item.text.match(MATH_SYMBOL_RE) ?? []).length;
     const boldCount = isBoldItem(item) ? nonSpaceLen : 0;
+    const italicCount = isItalicItem(item) ? nonSpaceLen : 0;
+    const monoCount = isMonoItem(item) ? nonSpaceLen : 0;
+    const sansCount = !monoCount && isSansItem(item) ? nonSpaceLen : 0;
 
     let bestLine: VisualLine | null = null;
     let bestGap = Number.POSITIVE_INFINITY;
@@ -398,6 +447,9 @@ function groupItemsIntoLines(
       bestLine.mathChars += mathCount;
       bestLine.totalChars += nonSpaceLen;
       bestLine.boldChars += boldCount;
+      bestLine.italicChars += italicCount;
+      bestLine.sansChars += sansCount;
+      bestLine.monoChars += monoCount;
     } else {
       lines.push({
         left: item.left,
@@ -409,6 +461,9 @@ function groupItemsIntoLines(
         mathChars: mathCount,
         totalChars: nonSpaceLen,
         boldChars: boldCount,
+        italicChars: italicCount,
+        sansChars: sansCount,
+        monoChars: monoCount,
         baselinePeers: 1,
       });
     }
@@ -665,8 +720,13 @@ interface ParagraphDraft {
   lastLineBottom: number;
   lineRects: NormalizedRect[];
   boldChars: number;
+  italicChars: number;
+  sansChars: number;
+  monoChars: number;
   totalChars: number;
   isBold: boolean;
+  isItalic: boolean;
+  fontStyle: PdfFontStyle;
   text: string;
 }
 
@@ -692,12 +752,24 @@ function mergeLinesIntoParagraphs(
       prev.lastLineBottom = line.bottom;
       prev.lineRects.push(lineToRect(line));
       prev.boldChars += line.boldChars;
+      prev.italicChars += line.italicChars;
+      prev.sansChars += line.sansChars;
+      prev.monoChars += line.monoChars;
       prev.totalChars += line.totalChars;
       prev.isBold =
         prev.totalChars > 0 && prev.boldChars / prev.totalChars >= 0.6;
+      prev.isItalic =
+        prev.totalChars > 0 && prev.italicChars / prev.totalChars >= 0.6;
+      prev.fontStyle = resolveFontStyle(
+        prev.totalChars,
+        prev.monoChars,
+        prev.sansChars,
+      );
     } else {
       const isBold =
         line.totalChars > 0 && line.boldChars / line.totalChars >= 0.6;
+      const isItalic =
+        line.totalChars > 0 && line.italicChars / line.totalChars >= 0.6;
       drafts.push({
         left: line.left,
         top: line.top,
@@ -709,8 +781,17 @@ function mergeLinesIntoParagraphs(
         lastLineBottom: line.bottom,
         lineRects: [lineToRect(line)],
         boldChars: line.boldChars,
+        italicChars: line.italicChars,
+        sansChars: line.sansChars,
+        monoChars: line.monoChars,
         totalChars: line.totalChars,
         isBold,
+        isItalic,
+        fontStyle: resolveFontStyle(
+          line.totalChars,
+          line.monoChars,
+          line.sansChars,
+        ),
         text: line.text,
       });
     }

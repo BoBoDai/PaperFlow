@@ -1,18 +1,33 @@
-import type { NormalizedRect, PdfBlockKind } from './pdfBlocksCore.ts';
+import type {
+  NormalizedRect,
+  PdfBlockKind,
+  PdfFontStyle,
+} from './pdfBlocksCore.ts';
 
 /** Academic CJK + Latin serif stack matching LaTeX body typography. */
 export const BODY_SERIF_FONT =
   "'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', Georgia, serif";
 
-/** Clean sans-serif stack for section headings and figure/table captions. */
+/** Clean sans-serif stack for sans-serif documents, headings, and captions. */
 export const HEADING_SANS_FONT =
   "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Hiragino Sans GB', sans-serif";
 
+/** Monospace stack for code or algorithm text blocks. */
+export const MONO_CODE_FONT =
+  "ui-monospace, SFMono-Regular, Menlo, Consolas, 'PingFang SC', monospace";
+
 export interface FittedTypography {
   fontSize: number;
+  minFontSize: number;
   lineHeight: number;
+  minLineHeight: number;
   fontFamily: string;
   clipped: boolean;
+}
+
+export interface FitTypographyOptions {
+  lineCount?: number;
+  fontStyle?: PdfFontStyle;
 }
 
 export interface SampledBackground {
@@ -21,6 +36,8 @@ export interface SampledBackground {
   /** True when the pixels around the block look like a colorful/non-uniform figure. */
   isFigureSurface: boolean;
 }
+
+const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
 
 let measureCtx: CanvasRenderingContext2D | null | undefined;
 
@@ -33,6 +50,16 @@ function getMeasureContext(): CanvasRenderingContext2D | null {
   const canvas = document.createElement('canvas');
   measureCtx = canvas.getContext('2d');
   return measureCtx;
+}
+
+function pickFontFamily(
+  kind: PdfBlockKind,
+  fontStyle?: PdfFontStyle,
+): string {
+  if (fontStyle === 'mono') return MONO_CODE_FONT;
+  if (fontStyle === 'sans') return HEADING_SANS_FONT;
+  if (kind === 'paragraph') return BODY_SERIF_FONT;
+  return HEADING_SANS_FONT;
 }
 
 /**
@@ -113,8 +140,13 @@ function tokenizeForWrap(text: string): string[] {
 }
 
 /**
- * Binary-search the largest readable font size so `text` fits cleanly within
- * `boxWidthPx × maxHeightPx` without overflowing into adjacent blocks.
+ * Adaptively compute font family, font size, and line height so translated text:
+ * - scales strictly proportionally across PDF zoom levels (no arbitrary 9.5/28px
+ *   hard clamps that distort footnotes or zoomed-in titles),
+ * - inherits the source block's visual line pitch and font family style,
+ * - shrinks smoothly whenever translated text is denser than the box budget,
+ * - breathes slightly larger and looser when a multi-line translated block is
+ *   significantly shorter than the source paragraph footprint.
  */
 export function fitBlockTypography(
   text: string,
@@ -124,22 +156,43 @@ export function fitBlockTypography(
   baseFontPx: number,
   kind: PdfBlockKind,
   isBold: boolean,
+  options: FitTypographyOptions = {},
 ): FittedTypography {
-  const fontFamily = kind === 'paragraph' ? BODY_SERIF_FONT : HEADING_SANS_FONT;
+  const fontFamily = pickFontFamily(kind, options.fontStyle);
   const fontWeight: '400' | '600' =
     kind === 'heading' || isBold ? '600' : '400';
 
-  const idealLineHeight = kind === 'heading' ? 1.18 : 1.24;
-  const tightLineHeight = kind === 'heading' ? 1.12 : 1.16;
+  const safeBase = Math.max(6, baseFontPx);
+  const lineCount = Math.max(1, options.lineCount ?? 1);
+  const isCjk = CJK_RE.test(text);
 
-  const maxFont = Math.min(28, Math.max(9.5, baseFontPx * 1.02));
-  const minFont = Math.max(7.2, Math.min(maxFont, baseFontPx * 0.58));
+  // Match the original block's line pitch (single-spaced IEEE vs double-spaced
+  // draft submissions) instead of forcing one fixed line-height everywhere.
+  const measuredPitch =
+    lineCount > 1 ? boxHeightPx / (lineCount * safeBase) : 0;
+  const idealLineHeight =
+    kind === 'heading'
+      ? 1.18
+      : measuredPitch > 0
+        ? clampFloat(measuredPitch, 1.16, 1.48)
+        : 1.24;
+  const tightLineHeight = kind === 'heading' ? 1.08 : 1.12;
+
+  // Scale-proportional optical bounds: CJK glyphs occupy ~95% of the em box vs
+  // ~70% x-height for Latin, so CJK starts at 0.92× while Latin starts at 0.98×.
+  const natural = safeBase * (isCjk ? 0.92 : 0.98);
+  const maxAdaptiveFont =
+    kind === 'paragraph' && lineCount >= 2
+      ? safeBase * (isCjk ? 1.08 : 1.04)
+      : safeBase * 1.02;
+  const minFont = Math.max(5.5, safeBase * 0.48);
+
   const budgetHeight = Math.max(boxHeightPx, maxHeightPx);
-  // Reserve a 6% horizontal margin for CJK kinsoku (punctuation line-break) rules
-  // and `text-align: justify` expansion so wrapped lines never clip at the bottom.
+  // Reserve a 6% horizontal margin for CJK kinsoku (punctuation line-break)
+  // rules and `text-align: justify` expansion so wrapped lines never clip.
   const usableWidth = Math.max(20, boxWidthPx * 0.94 - 2);
 
-  const fitsAt = (size: number, lh: number): boolean => {
+  const heightAt = (size: number, lh: number): number => {
     const lines = measureWrappedLines(
       text,
       size,
@@ -147,35 +200,88 @@ export function fitBlockTypography(
       fontFamily,
       fontWeight,
     );
-    return lines * size * lh <= budgetHeight;
+    return lines * size * lh;
   };
 
-  // Fast path: fits comfortably at natural size.
-  const natural = Math.min(maxFont, Math.max(minFont, baseFontPx * 0.94));
+  const fitsAt = (size: number, lh: number, limit = budgetHeight): boolean =>
+    heightAt(size, lh) <= limit;
+
+  // Case 1: Fits comfortably at natural size — check if a sparse multi-line
+  // translation (e.g., compact Chinese replacing a verbose English paragraph)
+  // should adapt gently upward to fill the column naturally without awkward gaps.
   if (fitsAt(natural, idealLineHeight)) {
+    const naturalHeight = heightAt(natural, idealLineHeight);
+    if (
+      kind === 'paragraph' &&
+      lineCount >= 2 &&
+      boxHeightPx > safeBase * 2.2 &&
+      naturalHeight < boxHeightPx * 0.72
+    ) {
+      const relaxedLineHeight = roundHundredth(
+        Math.min(1.48, Math.max(idealLineHeight, 1.34)),
+      );
+      let lo = natural;
+      let hi = maxAdaptiveFont;
+      let best = natural;
+      for (let i = 0; i < 8; i += 1) {
+        const mid = (lo + hi) / 2;
+        if (fitsAt(mid, relaxedLineHeight, boxHeightPx * 0.96)) {
+          best = mid;
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      return {
+        fontSize: roundTenth(best),
+        minFontSize: roundTenth(minFont),
+        lineHeight: relaxedLineHeight,
+        minLineHeight: tightLineHeight,
+        fontFamily,
+        clipped: false,
+      };
+    }
+
     return {
       fontSize: roundTenth(natural),
-      lineHeight: idealLineHeight,
+      minFontSize: roundTenth(minFont),
+      lineHeight: roundHundredth(idealLineHeight),
+      minLineHeight: tightLineHeight,
       fontFamily,
       clipped: false,
     };
   }
 
-  // Try slightly tighter line height before shrinking font size.
+  // Case 2: Try tightening line-height gradually before shrinking font size.
   if (fitsAt(natural, tightLineHeight)) {
+    let loLh = tightLineHeight;
+    let hiLh = idealLineHeight;
+    let bestLh = tightLineHeight;
+    for (let i = 0; i < 6; i += 1) {
+      const midLh = (loLh + hiLh) / 2;
+      if (fitsAt(natural, midLh)) {
+        bestLh = midLh;
+        loLh = midLh;
+      } else {
+        hiLh = midLh;
+      }
+    }
     return {
       fontSize: roundTenth(natural),
-      lineHeight: tightLineHeight,
+      minFontSize: roundTenth(minFont),
+      lineHeight: roundHundredth(bestLh),
+      minLineHeight: tightLineHeight,
       fontFamily,
       clipped: false,
     };
   }
 
-  // Binary search within [minFont, natural] with tight line height.
+  // Case 3: Binary-search the largest font size within [minFont, natural] that
+  // fits cleanly inside `budgetHeight` at `tightLineHeight`.
   let lo = minFont;
   let hi = natural;
   let best = minFont;
-  for (let i = 0; i < 8; i += 1) {
+  for (let i = 0; i < 10; i += 1) {
     const mid = (lo + hi) / 2;
     if (fitsAt(mid, tightLineHeight)) {
       best = mid;
@@ -187,7 +293,9 @@ export function fitBlockTypography(
 
   return {
     fontSize: roundTenth(best),
+    minFontSize: roundTenth(minFont),
     lineHeight: tightLineHeight,
+    minLineHeight: tightLineHeight,
     fontFamily,
     clipped: !fitsAt(best, tightLineHeight),
   };
@@ -195,6 +303,14 @@ export function fitBlockTypography(
 
 function roundTenth(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+function roundHundredth(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function clampFloat(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
 
 /**

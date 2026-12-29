@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { useI18n } from '../hooks/useI18n';
@@ -78,6 +78,152 @@ function clearHighlights(container: HTMLElement) {
     parent.replaceChild(document.createTextNode(mark.textContent ?? ''), mark);
     parent.normalize();
   });
+}
+
+interface AdaptiveTranslatedBlockProps {
+  block: PdfTextBlock;
+  translated: string;
+  widthPx: number;
+  heightPx: number;
+  bgColor: string;
+}
+
+/**
+ * Renders one translated overlay block and verifies its real WebView layout
+ * height in `useLayoutEffect` before paint so justified CJK text never clips
+ * against adjacent blocks regardless of zoom level or font metrics.
+ */
+function AdaptiveTranslatedBlock({
+  block,
+  translated,
+  widthPx,
+  heightPx,
+  bgColor,
+}: AdaptiveTranslatedBlockProps) {
+  const elRef = useRef<HTMLDivElement | null>(null);
+
+  const boxWidthPx = block.width * widthPx;
+  const boxHeightPx = block.height * heightPx;
+  const maxHeightPx = block.maxHeight * heightPx;
+  const baseFontPx = block.fontRatio * heightPx;
+
+  const initial = useMemo(
+    () =>
+      fitBlockTypography(
+        translated,
+        boxWidthPx,
+        boxHeightPx,
+        maxHeightPx,
+        baseFontPx,
+        block.kind,
+        block.isBold,
+        {
+          lineCount: block.lineCount,
+          fontStyle: block.fontStyle,
+        },
+      ),
+    [
+      translated,
+      boxWidthPx,
+      boxHeightPx,
+      maxHeightPx,
+      baseFontPx,
+      block.kind,
+      block.isBold,
+      block.lineCount,
+      block.fontStyle,
+    ],
+  );
+
+  const [fitted, setFitted] = useState<{
+    fontSize: number;
+    lineHeight: number;
+    clipped: boolean;
+  }>(() => ({
+    fontSize: initial.fontSize,
+    lineHeight: initial.lineHeight,
+    clipped: initial.clipped,
+  }));
+
+  useLayoutEffect(() => {
+    const el = elRef.current;
+    if (!el) return;
+
+    let size = initial.fontSize;
+    let lh = initial.lineHeight;
+    el.style.fontSize = `${size}px`;
+    el.style.lineHeight = String(lh);
+
+    // If real WebKit glyph wrapping still overflows `maxHeightPx`, tighten
+    // line-height first and then scale font size proportionally until it fits.
+    if (el.scrollHeight > maxHeightPx + 1.5 && lh > initial.minLineHeight) {
+      lh = initial.minLineHeight;
+      el.style.lineHeight = String(lh);
+    }
+
+    for (let step = 0; step < 6; step += 1) {
+      if (el.scrollHeight <= maxHeightPx + 1.5 || size <= initial.minFontSize) {
+        break;
+      }
+      const ratio = Math.sqrt(maxHeightPx / Math.max(1, el.scrollHeight));
+      const nextSize = Math.max(
+        initial.minFontSize,
+        Math.round(size * Math.min(0.95, ratio) * 10) / 10,
+      );
+      if (nextSize >= size) {
+        size = Math.max(initial.minFontSize, Math.round((size - 0.3) * 10) / 10);
+      } else {
+        size = nextSize;
+      }
+      el.style.fontSize = `${size}px`;
+    }
+
+    const stillClipped = el.scrollHeight > maxHeightPx + 1.5;
+    setFitted((prev) =>
+      prev.fontSize === size &&
+      prev.lineHeight === lh &&
+      prev.clipped === stillClipped
+        ? prev
+        : { fontSize: size, lineHeight: lh, clipped: stillClipped },
+    );
+  }, [initial, maxHeightPx, translated, widthPx]);
+
+  const shouldJustify =
+    block.kind === 'paragraph' &&
+    block.lineCount >= 2 &&
+    block.align !== 'center';
+
+  return (
+    <div
+      ref={elRef}
+      title={block.text}
+      style={{
+        left: `${block.x * 100}%`,
+        top: `${block.y * 100}%`,
+        width: `${block.width * 100}%`,
+        maxHeight: `${maxHeightPx}px`,
+        fontSize: `${fitted.fontSize}px`,
+        lineHeight: fitted.lineHeight,
+        fontFamily: initial.fontFamily,
+        backgroundColor: fitted.clipped ? bgColor : 'transparent',
+      }}
+      className={`pointer-events-auto absolute overflow-hidden select-text text-[#16181d] transition-shadow hover:z-20 hover:max-h-none hover:overflow-visible hover:rounded-[2px] hover:px-0.5 hover:shadow-[0_2px_10px_rgba(0,0,0,0.16)] ${
+        block.kind === 'heading' || block.isBold
+          ? 'font-semibold tracking-tight'
+          : block.kind === 'caption'
+            ? 'text-[#2f3540]'
+            : 'font-normal'
+      } ${block.isItalic ? 'italic' : ''} ${
+        block.align === 'center'
+          ? 'text-center'
+          : shouldJustify
+            ? 'text-justify'
+            : 'text-left'
+      }`}
+    >
+      {translated}
+    </div>
+  );
 }
 
 export default function PdfPageCanvas({
@@ -316,59 +462,18 @@ export default function PdfPageCanvas({
                 {visibleBlocks.map((block) => {
                   const translated = translatedMap?.[block.id];
                   if (!translated) return null;
-
                   const bgColor =
                     sampledBgByBlock.get(block.id)?.color ?? '#ffffff';
-                  const boxWidthPx = block.width * widthPx;
-                  const boxHeightPx = block.height * heightPx;
-                  const maxHeightPx = block.maxHeight * heightPx;
-                  const baseFontPx = block.fontRatio * heightPx;
-
-                  const typo = fitBlockTypography(
-                    translated,
-                    boxWidthPx,
-                    boxHeightPx,
-                    maxHeightPx,
-                    baseFontPx,
-                    block.kind,
-                    block.isBold,
-                  );
-
-                  const shouldJustify =
-                    block.kind === 'paragraph' &&
-                    block.lineCount >= 2 &&
-                    block.align !== 'center';
 
                   return (
-                    <div
+                    <AdaptiveTranslatedBlock
                       key={block.id}
-                      title={block.text}
-                      style={{
-                        left: `${block.x * 100}%`,
-                        top: `${block.y * 100}%`,
-                        width: `${block.width * 100}%`,
-                        maxHeight: `${maxHeightPx}px`,
-                        fontSize: `${typo.fontSize}px`,
-                        lineHeight: typo.lineHeight,
-                        fontFamily: typo.fontFamily,
-                        backgroundColor: typo.clipped ? bgColor : 'transparent',
-                      }}
-                      className={`pointer-events-auto absolute overflow-hidden select-text text-[#16181d] transition-shadow hover:z-20 hover:max-h-none hover:overflow-visible hover:rounded-[2px] hover:px-0.5 hover:shadow-[0_2px_10px_rgba(0,0,0,0.16)] ${
-                        block.kind === 'heading' || block.isBold
-                          ? 'font-semibold tracking-tight'
-                          : block.kind === 'caption'
-                            ? 'text-[#2f3540]'
-                            : 'font-normal'
-                      } ${
-                        block.align === 'center'
-                          ? 'text-center'
-                          : shouldJustify
-                            ? 'text-justify'
-                            : 'text-left'
-                      }`}
-                    >
-                      {translated}
-                    </div>
+                      block={block}
+                      translated={translated}
+                      widthPx={widthPx}
+                      heightPx={heightPx}
+                      bgColor={bgColor}
+                    />
                   );
                 })}
               </div>
