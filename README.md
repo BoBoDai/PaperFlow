@@ -9,7 +9,7 @@ English | [简体中文](README.zh-CN.md)
 
 **A fast, restrained desktop app for deep paper reading and real-time research discovery** — built natively with **Tauri v2 + Rust + React 19**, ready out of the box.
 
-![PaperFlow Preview](docs/screenshots/feed.png)
+![PaperFlow Bilingual PDF Reader & Critical Review](docs/screenshots/reader-bilingual.png)
 
 ## Why PaperFlow?
 
@@ -31,11 +31,15 @@ Deep-reading papers usually means juggling five tabs: browsing arXiv/HF Daily, c
 - **Bilingual Search**: Chinese queries are automatically translated into English academic keywords via your LLM, showing the exact query sent upstream.
 - **OpenAlex Citation Graph**: Inspect referenced papers and follow-up citing papers on demand, with a breadcrumb back-stack for effortless exploration.
 
+![PaperFlow Top Papers & Markdown Analysis](docs/screenshots/feed.png)
+
 ### 3. Deep Reading, Critical Review & Notes
 - **Built-in & Local PDF Reader**: Document outline sidebar, in-PDF search (`Cmd/Ctrl+F`), zoom / fit-width, automatic reading progress memory, and direct local PDF opening.
 - **Streaming Summaries & Grounded Q&A**: Safe Markdown rendering (code blocks, lists, inline math), selection explain/translate, current-page Q&A, and full-paper Q&A with strict character budgets.
 - **3-Lens Critical Review**: Parallel evaluation from **Rigor**, **Reproducibility**, and **Insight** personas, highlighting each lens's *riskiest claim* with one-click follow-up verification in Q&A.
 - **Excerpts, Library & Markdown Export Preview**: Save page-linked PDF excerpts and annotations; search your local SQLite library across titles, abstracts, CJK substrings, and notes; click **Export MD** to open an interactive **preview modal** (rendered preview vs. raw source, section toggles, custom filename) to copy or download Obsidian/Notion-ready `.md` notes.
+
+![PaperFlow Markdown Export Preview](docs/screenshots/export-preview.png)
 
 ### 4. Local CLI (Zero API Key) & Multi-Provider LLM
 - **OpenAI-compatible providers**: Built-in presets for DeepSeek, OpenAI, MiniMax, and custom endpoints with drag-to-reorder, model fetching, and connection testing.

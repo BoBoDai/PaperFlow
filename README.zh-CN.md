@@ -9,7 +9,7 @@
 
 **克制高效的科研精读器与实时热点跟踪工具** —— 基于 **Tauri v2 + Rust + React 19** 构建的原生桌面应用，下载安装即用。
 
-![PaperFlow 界面预览](docs/screenshots/feed.png)
+![PaperFlow 原版双语 PDF 阅读与三视角审稿](docs/screenshots/reader-bilingual.png)
 
 ## 为什么做 PaperFlow？
 
@@ -31,11 +31,15 @@
 - **中英文自然语言检索**：输入中文自动经 LLM 转英文学术关键词检索，并明确展示实际发送的检索词。
 - **OpenAlex 引用脉络**：按需拉取参考文献与施引文献，支持层层下钻与一键返回上一篇。
 
+![PaperFlow 热门论文与 LLM 分析](docs/screenshots/feed.png)
+
 ### 3. 深度精读、审稿与知识沉淀
 - **内置 + 本地 PDF 阅读器**：支持目录大纲、`Cmd/Ctrl+F` 全文查找、缩放适宽、自动记忆上次阅读页码；也支持直接拖入或打开本地 PDF。
 - **流式摘要与 PDF 问答**：Markdown 渲染（含代码块、列表与行内公式），支持选区解释、当前页问答与全文问答（带字符预算控制，永不爆上下文）。
 - **三视角批判性审稿（Critical Review）**：从 **严谨性 / 可复现性 / 洞察力** 三个维度并行挑刺，标出「最脆弱主张」，可一键带入全文问答核实原文证据。
 - **划词摘录笔记 & Markdown 导出预览**：选中原文保存带页码的摘录与批注；本地 SQLite 论文库支持中文与笔记内容检索；点击「导出 MD」弹出**预览窗口**（渲染预览 / 源码切换、按需勾选模块、自定义文件名），一键复制或下载 Obsidian / Notion 就绪的 `.md` 文件。
+
+![PaperFlow Markdown 导出预览弹窗](docs/screenshots/export-preview.png)
 
 ### 4. 零 API Key 本地 CLI & 多服务商 LLM
 - **多服务商管理**：支持 DeepSeek、OpenAI、MiniMax 及任意 OpenAI 兼容端点，支持拖拽排序、一键拉取模型与连通性测试。
