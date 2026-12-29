@@ -49,6 +49,6 @@ describe('fitBlockTypography', () => {
       false,
     );
     assert.ok(tight.fontSize < 11, `expected shrunk font, got ${tight.fontSize}`);
-    assert.ok(tight.fontSize >= 7.5, `expected readable floor, got ${tight.fontSize}`);
+    assert.ok(tight.fontSize >= 7.2, `expected readable floor, got ${tight.fontSize}`);
   });
 });

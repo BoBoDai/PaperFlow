@@ -20,6 +20,7 @@ export interface NormalizedRect {
 }
 
 export type PdfBlockKind = 'heading' | 'paragraph' | 'caption';
+export type PdfBlockAlign = 'left' | 'center';
 
 /** Layout-grouped translatable text block in normalized [0..1] page coordinates. */
 export interface PdfTextBlock {
@@ -41,6 +42,8 @@ export interface PdfTextBlock {
   lineCount: number;
   /** True when the source font appears bold (e.g., section headings). */
   isBold: boolean;
+  /** Preserved horizontal alignment within the source column. */
+  align: PdfBlockAlign;
   text: string;
   kind: PdfBlockKind;
 }
@@ -60,7 +63,7 @@ interface VisualLine {
 }
 
 const HEADING_RE =
-  /^(?:[IVX]+\.\s+[A-Z]|[A-Z]\.\d*\.?\s+[A-Z]|\d+(?:\.\d+)*\.?\s+[A-Z]|Abstract|Introduction|Related Work|Background|Method|Methods|Methodology|Experiments?|Results?|Discussion|Conclusion|Conclusions|Limitations?|Acknowledgments?|Acknowledgements?|References|Appendix)\b/i;
+  /^(?:[IVX]+\.\s+[A-Z]|[A-Z]\.\d*\.?\s+[A-Z]|\d+(?:\.\d+)*\.?\s+[A-Z]|(?:Abstract|Introduction|Related Work|Background|Method|Methods|Methodology|Experiments?|Results?|Discussion|Conclusion|Conclusions|Limitations?|Acknowledgments?|Acknowledgements?|References|Appendix)\b)/i;
 
 const CAPTION_RE = /^(?:Figure|Fig\.|Table|Algorithm|Listing)\s*(?:[IVX]+|\d+)/i;
 
@@ -104,13 +107,17 @@ export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
 
   const orderedLines = sortLinesReadingOrder(lines, gutterX);
   const medianFont = computeMedianFont(orderedLines);
+  const columnBounds = computeColumnBounds(orderedLines, gutterX);
   const tableZones = detectTableZones(orderedLines, gutterX);
 
   const proseLines: VisualLine[] = [];
   const obstacles: NormalizedRect[] = [...tableZones];
 
   for (const line of orderedLines) {
-    if (isInsideAnyZone(line, tableZones) || isEquationOrTableLine(line)) {
+    if (
+      isInsideAnyZone(line, tableZones) ||
+      isEquationOrTableLine(line, gutterX, columnBounds)
+    ) {
       obstacles.push(lineToRect(line));
     } else {
       proseLines.push(line);
@@ -179,7 +186,7 @@ export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
     }
 
     // Clamp strictly above `nearestBelow` so blocks NEVER overlap each other.
-    const safeLimit = Math.max(draft.fontHeight * 1.15, nearestBelow - y - 0.0025);
+    const safeLimit = Math.max(draft.fontHeight * 1.15, nearestBelow - y - 0.0035);
     const maxHeight = clamp01(
       Math.min(
         safeLimit,
@@ -187,17 +194,37 @@ export function buildPdfTextBlocks(rawItems: RawPdfTextItem[]): PdfTextBlock[] {
       ),
     );
 
+    const col = columnOf(draft.left, draft.right, gutterX);
+    const bounds = columnBounds[col];
+    const colWidth = bounds ? bounds.right - bounds.left : 0;
+    const colCenter = bounds ? (bounds.left + bounds.right) / 2 : 0.5;
+    const blockCenter = x + width / 2;
+    const isCentered =
+      bounds !== undefined &&
+      colWidth > 0.2 &&
+      (kind === 'heading' || kind === 'caption') &&
+      draft.lineCount <= 3 &&
+      width < colWidth * 0.88 &&
+      Math.abs(blockCenter - colCenter) <= 0.025 &&
+      x - bounds.left >= 0.02;
+
+    // Expand centered heading/caption container symmetrically inside its column
+    // so translated Chinese stays dead-center without clipping on either side.
+    const finalX = isCentered ? bounds.left : x;
+    const finalWidth = isCentered ? colWidth : width;
+
     return {
       id: index + 1,
-      x,
+      x: finalX,
       y,
-      width,
+      width: finalWidth,
       height: Math.min(height, maxHeight),
       maxHeight,
       lineRects: draft.lineRects,
       fontRatio: draft.fontHeight,
       lineCount: draft.lineCount,
       isBold: draft.isBold,
+      align: isCentered ? 'center' : 'left',
       text,
       kind,
     };
@@ -508,16 +535,70 @@ function isInsideAnyZone(line: VisualLine, zones: NormalizedRect[]): boolean {
   );
 }
 
-function isEquationOrTableLine(line: VisualLine): boolean {
+interface ColumnSpan {
+  left: number;
+  right: number;
+}
+
+type ColumnBounds = Partial<Record<'left' | 'right' | 'full', ColumnSpan>>;
+
+function computeColumnBounds(
+  lines: VisualLine[],
+  gutterX: number | null,
+): ColumnBounds {
+  const byCol: Record<'left' | 'right' | 'full', VisualLine[]> = {
+    left: [],
+    right: [],
+    full: [],
+  };
+  for (const line of lines) {
+    byCol[columnOf(line.left, line.right, gutterX)].push(line);
+  }
+  const result: ColumnBounds = {};
+  for (const key of ['left', 'right', 'full'] as const) {
+    const group = byCol[key];
+    if (group.length === 0) continue;
+    const lefts = group.map((l) => l.left).sort((a, b) => a - b);
+    const rights = group.map((l) => l.right).sort((a, b) => a - b);
+    // Use 15th/85th percentile to ignore outliers while capturing true column margins.
+    const left = lefts[Math.floor(lefts.length * 0.15)] ?? lefts[0] ?? 0;
+    const right =
+      rights[Math.min(rights.length - 1, Math.floor(rights.length * 0.85))] ??
+      rights[rights.length - 1] ??
+      1;
+    if (right > left) {
+      result[key] = { left, right };
+    }
+  }
+  return result;
+}
+
+function isEquationOrTableLine(
+  line: VisualLine,
+  gutterX: number | null,
+  columnBounds: ColumnBounds,
+): boolean {
   if (line.totalChars === 0) return true;
   if (CAPTION_RE.test(line.text)) return false;
 
-  // Keep prose lines that merely contain inline math (e.g. "with λa = 0.1").
-  // Only skip standalone displayed equations dominated by math glyphs/fonts.
+  const col = columnOf(line.left, line.right, gutterX);
+  const colSpan = columnBounds[col];
+  const startsAtColumnMargin =
+    colSpan !== undefined && Math.abs(line.left - colSpan.left) <= 0.028;
+
+  // Keep prose lines that merely contain inline math (e.g. "with λa = 0.1" or
+  // table footnotes like "|q̇| (3), P_99 that of |τ q̇|. s^b_j is activity...").
+  // Standalone displayed equations are either indented/centered OR have almost
+  // no regular alphabetic prose words.
   const alphaWords = line.text.match(/[A-Za-z]{3,}/g) ?? [];
   const mathRatio = line.mathChars / line.totalChars;
-  if (mathRatio >= 0.58 && alphaWords.length <= 2) {
-    return true;
+  if (mathRatio >= 0.58) {
+    if (startsAtColumnMargin && alphaWords.length >= 2) {
+      return false;
+    }
+    if (alphaWords.length <= 2) {
+      return true;
+    }
   }
   if (line.mathChars >= 4 && alphaWords.length === 0) {
     return true;

@@ -133,9 +133,11 @@ export function fitBlockTypography(
   const tightLineHeight = kind === 'heading' ? 1.12 : 1.16;
 
   const maxFont = Math.min(28, Math.max(9.5, baseFontPx * 1.02));
-  const minFont = Math.max(7.5, Math.min(maxFont, baseFontPx * 0.62));
+  const minFont = Math.max(7.2, Math.min(maxFont, baseFontPx * 0.58));
   const budgetHeight = Math.max(boxHeightPx, maxHeightPx);
-  const usableWidth = Math.max(20, boxWidthPx - 2);
+  // Reserve a 6% horizontal margin for CJK kinsoku (punctuation line-break) rules
+  // and `text-align: justify` expansion so wrapped lines never clip at the bottom.
+  const usableWidth = Math.max(20, boxWidthPx * 0.94 - 2);
 
   const fitsAt = (size: number, lh: number): boolean => {
     const lines = measureWrappedLines(
@@ -145,7 +147,7 @@ export function fitBlockTypography(
       fontFamily,
       fontWeight,
     );
-    return lines * size * lh <= budgetHeight + 1.5;
+    return lines * size * lh <= budgetHeight;
   };
 
   // Fast path: fits comfortably at natural size.

@@ -335,7 +335,9 @@ export default function PdfPageCanvas({
                   );
 
                   const shouldJustify =
-                    block.kind === 'paragraph' && block.lineCount >= 2;
+                    block.kind === 'paragraph' &&
+                    block.lineCount >= 2 &&
+                    block.align !== 'center';
 
                   return (
                     <div
@@ -357,7 +359,13 @@ export default function PdfPageCanvas({
                           : block.kind === 'caption'
                             ? 'text-[#2f3540]'
                             : 'font-normal'
-                      } ${shouldJustify ? 'text-justify' : 'text-left'}`}
+                      } ${
+                        block.align === 'center'
+                          ? 'text-center'
+                          : shouldJustify
+                            ? 'text-justify'
+                            : 'text-left'
+                      }`}
                     >
                       {translated}
                     </div>

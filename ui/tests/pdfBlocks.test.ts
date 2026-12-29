@@ -168,4 +168,38 @@ describe('buildPdfTextBlocks', () => {
       assert.equal(block.text.includes('knee'), false);
     }
   });
+
+  it('preserves centered IEEE headings and keeps inline-math footnote lines whole', () => {
+    const raw: RawPdfTextItem[] = [
+      // Establish left column margin (x = 0.08..0.48) and right column (0.52..0.92).
+      item(0.08, 0.12, 0.48, 0.132, 'First full prose line in the left column.', 0.011),
+      item(0.08, 0.136, 0.48, 0.148, 'Second full prose line in the left column.', 0.011),
+      item(0.08, 0.152, 0.46, 0.164, 'Third full prose line in the left column.', 0.011),
+      // Centered IEEE section heading inside the left column (center ≈ 0.28).
+      item(0.22, 0.2, 0.34, 0.214, 'V. RESULTS', 0.012),
+      // 3-line table footnote in right column whose middle line contains inline math fonts.
+      item(0.52, 0.12, 0.92, 0.131, 'Symbols are defined in Table I and torque', 0.01),
+      {
+        left: 0.52,
+        top: 0.134,
+        right: 0.92,
+        bottom: 0.145,
+        fontHeight: 0.01,
+        text: '|q| (3), P99 that of |τq|. sb is activity as built',
+        fontName: 'CMMI9',
+      },
+      item(0.52, 0.148, 0.89, 0.159, 'the required design over tasks and draws.', 0.01),
+      item(0.52, 0.2, 0.92, 0.212, 'Another paragraph in the right column.', 0.011),
+    ];
+
+    const blocks = buildPdfTextBlocks(raw);
+    const resultsHeading = blocks.find((b) => b.text === 'V. RESULTS');
+    assert.ok(resultsHeading, 'expected centered heading V. RESULTS');
+    assert.equal(resultsHeading.align, 'center');
+
+    const footnote = blocks.find((b) => b.text.startsWith('Symbols are defined'));
+    assert.ok(footnote, 'expected complete table footnote block');
+    assert.equal(footnote.lineCount, 3);
+    assert.ok(footnote.text.includes('activity as built'));
+  });
 });
