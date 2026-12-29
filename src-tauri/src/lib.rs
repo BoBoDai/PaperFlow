@@ -113,7 +113,6 @@ pub fn run() {
             let huggingface = HuggingFaceDailyClient::new().map_err(|e| e.to_string())?;
             arxiv.set_direct(settings.academic_direct());
             openalex.set_direct(settings.academic_direct());
-            huggingface.set_direct(settings.academic_direct());
 
             let data_dir = app
                 .path()

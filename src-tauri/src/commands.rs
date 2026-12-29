@@ -239,7 +239,6 @@ pub fn set_academic_direct(state: State<'_, AppState>, direct: bool) -> IpcResul
 
     state.app.arxiv.set_direct(direct);
     state.app.openalex.set_direct(direct);
-    state.huggingface.set_direct(direct);
 
     Ok(())
 }

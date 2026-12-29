@@ -5,7 +5,6 @@
 //! <https://huggingface.co/api/daily_papers>.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, NaiveDate, Utc};
@@ -17,6 +16,7 @@ use serde::Deserialize;
 use crate::search::{MAX_API_RESPONSE_BYTES, read_bounded_text, request_error};
 
 const HF_DAILY_PAPERS_API: &str = "https://huggingface.co/api/daily_papers";
+const HF_MIRROR_DAILY_PAPERS_API: &str = "https://hf-mirror.com/api/daily_papers";
 const MAX_LIMIT: usize = 50;
 
 /// Abstraction for fetching top/trending papers by time window.
@@ -29,29 +29,37 @@ pub trait TrendingFeed: Send + Sync {
 }
 
 /// HTTP-backed client for Hugging Face Daily Papers.
+///
+/// Always follows the system proxy for the primary `huggingface.co` endpoint
+/// (never bypassed by `academic_direct`, which only applies to arXiv/OpenAlex),
+/// and falls back to `hf-mirror.com` on direct connection failures.
 pub struct HuggingFaceDailyClient {
     proxied: reqwest::Client,
     direct: reqwest::Client,
-    direct_mode: AtomicBool,
     endpoint: String,
+    fallback_endpoint: Option<String>,
 }
 
 impl HuggingFaceDailyClient {
     pub fn new() -> Result<Self> {
-        Self::with_endpoint(HF_DAILY_PAPERS_API)
+        Self::build(HF_DAILY_PAPERS_API, Some(HF_MIRROR_DAILY_PAPERS_API.into()))
     }
 
     pub fn with_endpoint(endpoint: impl Into<String>) -> Result<Self> {
-        let build = || {
+        Self::build(endpoint, None)
+    }
+
+    fn build(endpoint: impl Into<String>, fallback_endpoint: Option<String>) -> Result<Self> {
+        let builder = || {
             reqwest::Client::builder()
                 .user_agent(concat!("PaperFlow/", env!("CARGO_PKG_VERSION")))
                 .timeout(Duration::from_secs(15))
         };
 
-        let proxied = build()
+        let proxied = builder()
             .build()
             .map_err(|e| Error::Network(format!("failed to build HTTP client: {e}")))?;
-        let direct = build()
+        let direct = builder()
             .no_proxy()
             .build()
             .map_err(|e| Error::Network(format!("failed to build HTTP client: {e}")))?;
@@ -59,29 +67,19 @@ impl HuggingFaceDailyClient {
         Ok(Self {
             proxied,
             direct,
-            direct_mode: AtomicBool::new(false),
             endpoint: endpoint.into(),
+            fallback_endpoint,
         })
     }
 
-    /// Route requests directly instead of using the system proxy.
-    pub fn set_direct(&self, direct: bool) {
-        self.direct_mode.store(direct, Ordering::Relaxed);
-    }
-
-    fn http(&self) -> &reqwest::Client {
-        if self.direct_mode.load(Ordering::Relaxed) {
-            &self.direct
-        } else {
-            &self.proxied
-        }
-    }
-
-    async fn fetch_raw(&self, params: Vec<(&str, String)>) -> Result<Vec<TrendingPaper>> {
-        let response = self
-            .http()
-            .get(&self.endpoint)
-            .query(&params)
+    async fn fetch_from(
+        client: &reqwest::Client,
+        endpoint: &str,
+        params: &[(&str, String)],
+    ) -> Result<Vec<TrendingPaper>> {
+        let response = client
+            .get(endpoint)
+            .query(params)
             .send()
             .await
             .map_err(|e| request_error("Hugging Face Daily Papers request failed", e))?;
@@ -104,6 +102,30 @@ impl HuggingFaceDailyClient {
         .await?;
 
         parse_daily_papers(&body)
+    }
+
+    async fn fetch_raw(&self, params: Vec<(&str, String)>) -> Result<Vec<TrendingPaper>> {
+        match Self::fetch_from(&self.proxied, &self.endpoint, &params).await {
+            Ok(papers) => Ok(papers),
+            Err(primary_err @ Error::Network(_)) => {
+                let Some(mirror) = self.fallback_endpoint.as_deref() else {
+                    return Err(primary_err);
+                };
+                tracing::warn!(
+                    error = %primary_err,
+                    mirror,
+                    "primary Hugging Face Daily Papers endpoint failed; trying mirror"
+                );
+                match Self::fetch_from(&self.direct, mirror, &params).await {
+                    Ok(papers) => Ok(papers),
+                    Err(mirror_err) => {
+                        tracing::warn!(error = %mirror_err, "Hugging Face mirror fallback also failed");
+                        Err(primary_err)
+                    }
+                }
+            }
+            Err(other) => Err(other),
+        }
     }
 
     async fn fetch_for_period(
@@ -506,5 +528,30 @@ mod tests {
             serde_json::to_string(&TrendingPeriod::Day).unwrap(),
             "\"day\""
         );
+    }
+
+    #[test]
+    fn default_client_configures_mirror_fallback_and_custom_endpoint_disables_it() {
+        let default_client = HuggingFaceDailyClient::new().expect("default client should build");
+        assert_eq!(default_client.endpoint, HF_DAILY_PAPERS_API);
+        assert_eq!(
+            default_client.fallback_endpoint.as_deref(),
+            Some(HF_MIRROR_DAILY_PAPERS_API)
+        );
+
+        let custom = HuggingFaceDailyClient::with_endpoint("http://127.0.0.1:9/api")
+            .expect("custom client should build");
+        assert!(custom.fallback_endpoint.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "hits the live Hugging Face Daily Papers API (or mirror fallback)"]
+    async fn live_fetch_trending_succeeds_even_without_proxy_env() {
+        let client = HuggingFaceDailyClient::new().expect("client should build");
+        let response = client
+            .fetch_trending(TrendingPeriod::Day, 5)
+            .await
+            .expect("live trending fetch should succeed");
+        assert!(!response.papers.is_empty());
     }
 }
