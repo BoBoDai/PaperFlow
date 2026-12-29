@@ -35,7 +35,7 @@ import type { LibraryFilter, LlmSettingsView, Paper } from './types';
 type Conn = 'checking' | 'ok' | 'error';
 
 export default function App() {
-  const { locale, toggleLocale, t } = useI18n();
+  const { locale, t } = useI18n();
   const [conn, setConn] = useState<Conn>('checking');
   const [connMsg, setConnMsg] = useState('');
 
@@ -181,7 +181,7 @@ export default function App() {
           className="flex items-center justify-between gap-3 border-b border-border bg-bg-raised px-4 py-2.5 [-webkit-app-region:drag]"
         >
           <span className="font-semibold tracking-[0.2px]">PaperFlow</span>
-          <div className="flex items-center gap-2.5 [-webkit-app-region:no-drag]">
+          <div className="flex items-center gap-3 [-webkit-app-region:no-drag]">
             <span
               className={`text-xs ${
                 conn === 'ok'
@@ -197,24 +197,6 @@ export default function App() {
                   ? connMsg || t.notInTauri
                   : t.checking}
             </span>
-            <button
-              className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11.5px] text-fg-dim hover:border-accent hover:text-fg"
-              onClick={toggleLocale}
-              title={t.switchLanguageTooltip}
-              aria-label={t.switchLanguageTooltip}
-            >
-              <span
-                className={locale === 'zh' ? 'font-semibold text-accent' : ''}
-              >
-                中
-              </span>
-              <span className="opacity-45">/</span>
-              <span
-                className={locale === 'en' ? 'font-semibold text-accent' : ''}
-              >
-                EN
-              </span>
-            </button>
             <button
               className="max-w-40 truncate rounded-full border border-border px-2.5 py-1 text-[11.5px] text-fg-dim hover:border-accent hover:text-accent"
               onClick={() => setSettingsOpen(true)}

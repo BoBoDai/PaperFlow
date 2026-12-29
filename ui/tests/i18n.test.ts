@@ -34,9 +34,8 @@ describe('i18n dictionaries and negative guards', () => {
   it('guarantees zero untranslated Chinese characters in English UI messages', () => {
     const en = messages.en;
     for (const [key, value] of Object.entries(en)) {
-      if (key === 'switchLanguageTooltip') {
-        // Intentional Chinese tooltip when in English mode to switch back.
-        assert.equal(value, '切换为中文');
+      if (key === 'switchLanguageTooltip' || key === 'languageZhOption') {
+        // Intentional Chinese endonym for switching back to Chinese.
         continue;
       }
       if (typeof value === 'string') {
@@ -99,7 +98,7 @@ describe('i18n dictionaries and negative guards', () => {
     }
   });
 
-  it('keeps zero hardcoded Chinese UI copy in React component files (except the toggle glyph)', () => {
+  it('keeps zero hardcoded Chinese UI copy in React component files', () => {
     const componentsDir = join(import.meta.dirname, '..', 'src', 'components');
     const files = [
       join(import.meta.dirname, '..', 'src', 'App.tsx'),
@@ -110,11 +109,7 @@ describe('i18n dictionaries and negative guards', () => {
 
     for (const file of files) {
       const source = readFileSync(file, 'utf8');
-      // Strip the single intentional bilingual toggle glyph `中` in App.tsx.
-      const stripped = file.endsWith('App.tsx')
-        ? source.replace(/>\s*中\s*</g, '><')
-        : source;
-      const match = stripped.match(HAN_RE);
+      const match = source.match(HAN_RE);
       assert.equal(
         match,
         null,

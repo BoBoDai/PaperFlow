@@ -231,6 +231,14 @@ export interface Messages {
   addProvider: string;
   newProviderName: string;
   otherSection: string;
+  generalTitle: string;
+  languageCardTitle: string;
+  languageCardDesc: string;
+  interfaceLanguageLabel: string;
+  interfaceLanguageDesc: string;
+  languageZhOption: string;
+  languageEnOption: string;
+  generalFooterHint: string;
   networkTitle: string;
   academicDirectLabel: string;
   systemProxyLabel: string;
@@ -530,6 +538,14 @@ const zh: Messages = {
   addProvider: '＋ 新增服务商',
   newProviderName: '新服务商',
   otherSection: '其他',
+  generalTitle: '通用',
+  languageCardTitle: '界面语言',
+  languageCardDesc: '切换应用界面显示语言，修改后立即生效。',
+  interfaceLanguageLabel: '显示语言',
+  interfaceLanguageDesc: '控制导航、阅读器工具栏、审稿面板与设置页文案。',
+  languageZhOption: '简体中文',
+  languageEnOption: 'English',
+  generalFooterHint: '语言设置修改后立即生效。',
   networkTitle: '网络',
   academicDirectLabel: '学术源直连',
   systemProxyLabel: '跟随系统代理',
@@ -857,6 +873,15 @@ const en: Messages = {
   addProvider: '+ Add provider',
   newProviderName: 'New provider',
   otherSection: 'Other',
+  generalTitle: 'General',
+  languageCardTitle: 'Language',
+  languageCardDesc: 'Switch the interface language; changes apply immediately.',
+  interfaceLanguageLabel: 'Display language',
+  interfaceLanguageDesc:
+    'Applies to navigation, PDF reader controls, review panel, and settings.',
+  languageZhOption: 'Simplified Chinese (简体中文)',
+  languageEnOption: 'English',
+  generalFooterHint: 'Language changes take effect immediately.',
   networkTitle: 'Network',
   academicDirectLabel: 'Direct academic access',
   systemProxyLabel: 'Follow system proxy',

@@ -16,6 +16,7 @@ import {
   testLlmConnection,
 } from '../api/ipc';
 import { useI18n } from '../hooks/useI18n';
+import type { Locale } from '../lib/i18n';
 import { formatLlmError, ipcErrorMessage } from '../lib/ipcError';
 import { reorderList } from '../lib/list';
 import type {
@@ -46,7 +47,7 @@ const ghostButtonClass =
   'rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45';
 const fieldClass = 'block';
 
-type SettingsPage = 'providers' | 'network';
+type SettingsPage = 'providers' | 'general' | 'network';
 
 function SettingsCard({
   title,
@@ -94,7 +95,7 @@ export default function SettingsPanel({
   onClose,
   onSaved,
 }: SettingsPanelProps) {
-  const { t } = useI18n();
+  const { locale, setLocale, t } = useI18n();
   const [settings, setSettings] = useState<LlmSettingsView | null>(null);
   const [catalog, setCatalog] = useState<ProviderProfileInfo[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -734,6 +735,26 @@ export default function SettingsPanel({
                 {t.otherSection}
               </div>
               <button
+                className={`mb-1 flex w-full items-center gap-2.5 rounded-[9px] border px-2.5 py-2.5 text-left text-inherit transition-colors ${
+                  page === 'general'
+                    ? 'border-accent bg-bg-hover'
+                    : 'border-transparent hover:bg-bg-hover'
+                }`}
+                onClick={() => setPage('general')}
+              >
+                <span className="grid h-[30px] w-[30px] flex-none place-items-center rounded-lg border border-border bg-bg text-xs font-semibold text-accent">
+                  Aa
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-[13px] font-medium">
+                    {t.generalTitle}
+                  </span>
+                  <span className="truncate text-[11px] text-fg-dim">
+                    {locale === 'zh' ? t.languageZhOption : t.languageEnOption}
+                  </span>
+                </span>
+              </button>
+              <button
                 className={`flex w-full items-center gap-2.5 rounded-[9px] border px-2.5 py-2.5 text-left text-inherit transition-colors ${
                   page === 'network'
                     ? 'border-accent bg-bg-hover'
@@ -757,7 +778,35 @@ export default function SettingsPanel({
           </aside>
 
           <section className="overflow-y-auto px-[22px] py-[18px]">
-            {page === 'network' ? (
+            {page === 'general' ? (
+              <div className="flex flex-col gap-4">
+                <SettingsCard
+                  title={t.languageCardTitle}
+                  description={t.languageCardDesc}
+                >
+                  <label className="flex items-start justify-between gap-4">
+                    <span className="min-w-0">
+                      <span className="block text-[13px]">
+                        {t.interfaceLanguageLabel}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-relaxed text-fg-dim">
+                        {t.interfaceLanguageDesc}
+                      </span>
+                    </span>
+                    <select
+                      className={`${selectClass} w-[180px] flex-none`}
+                      value={locale}
+                      onChange={(event) =>
+                        setLocale(event.target.value as Locale)
+                      }
+                    >
+                      <option value="zh">{t.languageZhOption}</option>
+                      <option value="en">{t.languageEnOption}</option>
+                    </select>
+                  </label>
+                </SettingsCard>
+              </div>
+            ) : page === 'network' ? (
               <div className="flex flex-col gap-4">
                 <SettingsCard
                   title={t.academicSourceCardTitle}
@@ -1224,13 +1273,15 @@ export default function SettingsPanel({
 
         <footer className="flex items-center justify-between gap-3 border-t border-border px-[22px] py-3">
           <span className="text-xs text-fg-dim">
-            {page === 'network'
-              ? t.networkFooterHint
-              : saved
-                ? t.savedNotice
-                : selectedIsCli
-                  ? t.cliFooterHint
-                  : t.httpFooterHint}
+            {page === 'general'
+              ? t.generalFooterHint
+              : page === 'network'
+                ? t.networkFooterHint
+                : saved
+                  ? t.savedNotice
+                  : selectedIsCli
+                    ? t.cliFooterHint
+                    : t.httpFooterHint}
           </span>
           <div className="flex gap-2">
             <button
