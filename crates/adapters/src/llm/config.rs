@@ -47,10 +47,33 @@ impl Default for LlmConfig {
 }
 
 impl LlmConfig {
+    /// True when this config invokes a local CLI binary rather than an HTTP API.
+    pub fn is_cli(&self) -> bool {
+        self.provider.is_cli()
+    }
+
+    /// Stable non-empty model identifier used for SQLite summary/review cache
+    /// keys and display metadata. For CLI providers with an empty model override
+    /// this resolves to `<provider>:default` so cache lookups stay isolated.
+    pub fn cache_model_key(&self) -> String {
+        let trimmed = self.model.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+        if self.is_cli() {
+            return format!("{}:default", self.provider.as_str());
+        }
+        String::new()
+    }
+
     /// True when the provider has a valid endpoint and model, plus either an
     /// API key or a local/LAN endpoint (e.g. Ollama / LM Studio / vLLM) that
-    /// does not require authentication.
+    /// does not require authentication. For local CLI profiles, requires a
+    /// non-empty command name or executable path.
     pub fn is_configured(&self) -> bool {
+        if self.is_cli() {
+            return normalize_cli_command(&self.base_url, self.provider).is_ok();
+        }
         if normalize_base_url(&self.base_url).is_err() || self.model.trim().is_empty() {
             return false;
         }
@@ -122,4 +145,29 @@ pub fn normalize_base_url(raw: &str) -> std::result::Result<String, String> {
     }
 
     Ok(trimmed.to_string())
+}
+
+/// Validate and normalize a local CLI command name or executable path.
+///
+/// Blank values fall back to the profile's default command (`claude`, `codex`,
+/// or `gemini`). Control characters and NUL bytes are rejected.
+pub fn normalize_cli_command(
+    raw: &str,
+    provider: ProviderProfileId,
+) -> std::result::Result<String, String> {
+    let trimmed = raw.trim();
+    let command = if trimmed.is_empty() {
+        provider.defaults().base_url
+    } else {
+        trimmed
+    };
+
+    if command.is_empty() {
+        return Err("CLI 命令路径不能为空".into());
+    }
+    if command.chars().any(|c| c.is_control()) {
+        return Err("CLI 命令路径不能包含控制字符".into());
+    }
+
+    Ok(command.to_string())
 }

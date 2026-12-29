@@ -62,7 +62,14 @@ export interface LibraryPaper {
   updated_at: string;
 }
 
-export type ProviderProfileId = 'deepseek' | 'openai' | 'minimax' | 'custom';
+export type ProviderProfileId =
+  | 'deepseek'
+  | 'openai'
+  | 'minimax'
+  | 'claude_cli'
+  | 'codex_cli'
+  | 'gemini_cli'
+  | 'custom';
 export type MaxTokensField = 'max_tokens' | 'max_completion_tokens';
 export type ThinkingFormat = 'thinking' | 'enable_thinking';
 export type ThinkingMode = 'default' | 'disabled' | 'adaptive';

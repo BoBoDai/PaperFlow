@@ -275,7 +275,7 @@ pub fn get_cached_summary(
         .settings
         .shared()
         .read()
-        .map(|config| config.model.clone())
+        .map(|config| config.cache_model_key())
         .unwrap_or_default();
     if model.trim().is_empty() {
         return Ok(None);
@@ -297,7 +297,7 @@ pub fn get_cached_review(
         .settings
         .shared()
         .read()
-        .map(|config| config.model.clone())
+        .map(|config| config.cache_model_key())
         .unwrap_or_default();
     if model.trim().is_empty() {
         return Ok(None);

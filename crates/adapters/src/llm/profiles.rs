@@ -10,6 +10,9 @@ pub enum ProviderProfileId {
     OpenAi,
     MiniMax,
     Custom,
+    ClaudeCli,
+    CodexCli,
+    GeminiCli,
 }
 
 impl ProviderProfileId {
@@ -19,6 +22,9 @@ impl ProviderProfileId {
             Self::OpenAi => "openai",
             Self::MiniMax => "minimax",
             Self::Custom => "custom",
+            Self::ClaudeCli => "claude_cli",
+            Self::CodexCli => "codex_cli",
+            Self::GeminiCli => "gemini_cli",
         }
     }
 
@@ -28,7 +34,23 @@ impl ProviderProfileId {
             "deepseek" => Self::DeepSeek,
             "openai" => Self::OpenAi,
             "minimax" => Self::MiniMax,
+            "claude_cli" | "claude" => Self::ClaudeCli,
+            "codex_cli" | "codex" => Self::CodexCli,
+            "gemini_cli" | "gemini" => Self::GeminiCli,
             _ => Self::Custom,
+        }
+    }
+
+    /// True when this profile invokes a local CLI binary instead of an HTTP API.
+    pub const fn is_cli(self) -> bool {
+        matches!(self, Self::ClaudeCli | Self::CodexCli | Self::GeminiCli)
+    }
+
+    pub const fn protocol(self) -> &'static str {
+        if self.is_cli() {
+            "local_cli"
+        } else {
+            "openai_chat_completions"
         }
     }
 
@@ -54,6 +76,21 @@ impl ProviderProfileId {
                 base_url: "",
                 default_model: "",
             },
+            Self::ClaudeCli => ProviderDefaults {
+                label: "Claude Code CLI（本地）",
+                base_url: "claude",
+                default_model: "",
+            },
+            Self::CodexCli => ProviderDefaults {
+                label: "Codex CLI（本地）",
+                base_url: "codex",
+                default_model: "",
+            },
+            Self::GeminiCli => ProviderDefaults {
+                label: "Gemini CLI（本地）",
+                base_url: "gemini",
+                default_model: "",
+            },
         }
     }
 
@@ -69,6 +106,7 @@ impl ProviderProfileId {
             // M3.1 defaults to 32K and accepts up to 512K.
             Self::MiniMax => 32_768,
             Self::Custom => 8_192,
+            Self::ClaudeCli | Self::CodexCli | Self::GeminiCli => 16_384,
         }
     }
 
@@ -105,6 +143,13 @@ impl ProviderProfileId {
                 thinking_mode: ThinkingMode::Default,
                 thinking_format: ThinkingFormat::Thinking,
                 send_temperature: true,
+            },
+            Self::ClaudeCli | Self::CodexCli | Self::GeminiCli => EffectiveCapabilities {
+                json_mode: false,
+                max_tokens_field: MaxTokensField::MaxTokens,
+                thinking_mode: ThinkingMode::Default,
+                thinking_format: ThinkingFormat::Thinking,
+                send_temperature: false,
             },
         }
     }
@@ -222,6 +267,9 @@ pub fn provider_catalog() -> Vec<ProviderProfileInfo> {
         ProviderProfileId::DeepSeek,
         ProviderProfileId::OpenAi,
         ProviderProfileId::MiniMax,
+        ProviderProfileId::ClaudeCli,
+        ProviderProfileId::CodexCli,
+        ProviderProfileId::GeminiCli,
         ProviderProfileId::Custom,
     ]
     .into_iter()
@@ -233,7 +281,7 @@ pub fn provider_catalog() -> Vec<ProviderProfileInfo> {
             default_base_url: defaults.base_url,
             default_model: defaults.default_model,
             capabilities: id.capabilities(),
-            protocol: "openai_chat_completions",
+            protocol: id.protocol(),
         }
     })
     .collect()

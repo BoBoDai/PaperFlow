@@ -4,6 +4,7 @@
 //! prompt construction, and strict parsing of model output. Business rules
 //! (budgets, fallbacks) stay in `paperflow-usecases`.
 
+mod cli;
 mod client;
 mod config;
 mod error;
@@ -20,7 +21,7 @@ use paperflow_core::{
 };
 
 pub use client::OpenAiCompatibleClient;
-pub use config::{LlmConfig, base_url_host, normalize_base_url};
+pub use config::{LlmConfig, base_url_host, normalize_base_url, normalize_cli_command};
 pub use error::{ConnectionTestResult, LlmEndpointError, LlmErrorKind, LlmModelList};
 pub use profiles::{
     EffectiveCapabilities, LlmCompat, MaxTokensField, ProviderDefaults, ProviderProfileId,
@@ -28,6 +29,8 @@ pub use profiles::{
 };
 
 // Re-export internals for the unit tests in `llm/tests.rs`.
+#[cfg(test)]
+pub(crate) use cli::{CliStreamParser, build_cli_args, format_messages_for_cli};
 #[cfg(test)]
 pub(crate) use client::build_chat_body;
 #[cfg(test)]

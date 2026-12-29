@@ -20,7 +20,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # --- Async runtime ---
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util", "process"] }
 
 # --- HTTP ---
 reqwest = { version = "0.13", features = ["json", "query", "stream", "gzip", "brotli", "deflate", "zstd"] }

@@ -8,6 +8,7 @@ use paperflow_core::{
     Answer, Error, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary, Translation,
 };
 
+use super::cli::{cli_suggested_models, cli_test_connection, run_cli_prompt};
 use super::config::{LlmConfig, normalize_base_url};
 use super::error::{
     ConnectionTestResult, LlmEndpointError, LlmErrorKind, LlmModelList, map_http_error,
@@ -63,6 +64,12 @@ impl OpenAiCompatibleClient {
         json_mode: bool,
         temperature: f64,
     ) -> Result<String> {
+        if config.is_cli() {
+            return Ok(run_cli_prompt(config, &messages, timeout, None)
+                .await?
+                .content);
+        }
+
         if !config.has_usable_auth() {
             return Err(Error::Config("请先在设置中填写 API key".into()));
         }
@@ -111,6 +118,10 @@ impl OpenAiCompatibleClient {
         &self,
         config: &LlmConfig,
     ) -> std::result::Result<LlmModelList, LlmEndpointError> {
+        if config.is_cli() {
+            return cli_suggested_models(config);
+        }
+
         let base_url = normalize_base_url(&config.base_url).map_err(LlmEndpointError::missing)?;
         if !config.has_usable_auth() {
             return Err(LlmEndpointError::missing("请先填写或保存 API Key"));
@@ -160,6 +171,10 @@ impl OpenAiCompatibleClient {
         &self,
         config: &LlmConfig,
     ) -> std::result::Result<ConnectionTestResult, LlmEndpointError> {
+        if config.is_cli() {
+            return cli_test_connection(config).await;
+        }
+
         let base_url = normalize_base_url(&config.base_url).map_err(LlmEndpointError::missing)?;
         if config.model.trim().is_empty() {
             return Err(LlmEndpointError::missing("请填写模型名"));
@@ -252,6 +267,12 @@ impl OpenAiCompatibleClient {
         on_delta: &mut (dyn FnMut(String) + Send),
         temperature: f64,
     ) -> Result<String> {
+        if config.is_cli() {
+            return Ok(run_cli_prompt(config, &messages, timeout, Some(on_delta))
+                .await?
+                .content);
+        }
+
         if !config.has_usable_auth() {
             return Err(Error::Config("请先在设置中填写 API key".into()));
         }
@@ -378,7 +399,7 @@ impl LlmProvider for OpenAiCompatibleClient {
             )
             .await?;
 
-        parse_summary_text(&content, config.model.trim())
+        parse_summary_text(&content, &config.cache_model_key())
     }
 
     async fn summarize_stream(
@@ -387,7 +408,7 @@ impl LlmProvider for OpenAiCompatibleClient {
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Summary> {
         let config = self.current_config()?;
-        tracing::info!(id = %paper.id, model = %config.model, "streaming paper summary");
+        tracing::info!(id = %paper.id, model = %config.cache_model_key(), "streaming paper summary");
 
         let content = self
             .stream_chat(
@@ -400,12 +421,12 @@ impl LlmProvider for OpenAiCompatibleClient {
             )
             .await?;
 
-        parse_summary_text(&content, config.model.trim())
+        parse_summary_text(&content, &config.cache_model_key())
     }
 
     async fn to_english_keywords(&self, chinese_query: &str) -> Result<String> {
         let config = self.current_config()?;
-        tracing::info!(query = chinese_query, model = %config.model, "translating query");
+        tracing::info!(query = chinese_query, model = %config.cache_model_key(), "translating query");
 
         let messages = vec![
             serde_json::json!({ "role": "system", "content": KEYWORDS_SYSTEM_PROMPT }),
@@ -424,7 +445,7 @@ impl LlmProvider for OpenAiCompatibleClient {
         tracing::info!(
             id = %request.paper.id,
             scope = ?request.scope,
-            model = %config.model,
+            model = %config.cache_model_key(),
             "answering paper question"
         );
 
@@ -440,7 +461,7 @@ impl LlmProvider for OpenAiCompatibleClient {
             )
             .await?;
 
-        parse_answer(&content, config.model.trim())
+        parse_answer(&content, &config.cache_model_key())
     }
 
     async fn ask_paper_stream(
@@ -452,7 +473,7 @@ impl LlmProvider for OpenAiCompatibleClient {
         tracing::info!(
             id = %request.paper.id,
             scope = ?request.scope,
-            model = %config.model,
+            model = %config.cache_model_key(),
             "streaming paper answer"
         );
 
@@ -467,14 +488,14 @@ impl LlmProvider for OpenAiCompatibleClient {
             )
             .await?;
 
-        parse_answer(&content, config.model.trim())
+        parse_answer(&content, &config.cache_model_key())
     }
 
     async fn translate_text(&self, text: &str) -> Result<Translation> {
         let config = self.current_config()?;
         tracing::info!(
             chars = text.chars().count(),
-            model = %config.model,
+            model = %config.cache_model_key(),
             "translating text"
         );
 
@@ -489,7 +510,7 @@ impl LlmProvider for OpenAiCompatibleClient {
             )
             .await?;
 
-        parse_translation(&content, config.model.trim())
+        parse_translation(&content, &config.cache_model_key())
     }
 
     async fn translate_text_stream(
@@ -500,7 +521,7 @@ impl LlmProvider for OpenAiCompatibleClient {
         let config = self.current_config()?;
         tracing::info!(
             chars = text.chars().count(),
-            model = %config.model,
+            model = %config.cache_model_key(),
             "streaming translation"
         );
 
@@ -515,7 +536,7 @@ impl LlmProvider for OpenAiCompatibleClient {
             )
             .await?;
 
-        parse_translation(&content, config.model.trim())
+        parse_translation(&content, &config.cache_model_key())
     }
 }
 
@@ -530,7 +551,7 @@ impl ReviewProvider for OpenAiCompatibleClient {
         tracing::info!(
             id = %paper.id,
             persona = persona.as_str(),
-            model = %config.model,
+            model = %config.cache_model_key(),
             "reviewing paper"
         );
 
@@ -545,7 +566,7 @@ impl ReviewProvider for OpenAiCompatibleClient {
             )
             .await?;
 
-        parse_persona_review(&content, persona, config.model.trim())
+        parse_persona_review(&content, persona, &config.cache_model_key())
     }
 }
 

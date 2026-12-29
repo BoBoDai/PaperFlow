@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use paperflow_adapters::{ProviderProfileId, normalize_base_url};
+use paperflow_adapters::{ProviderProfileId, normalize_base_url, normalize_cli_command};
 
 use super::SETTINGS_SCHEMA_VERSION;
 use super::types::LlmSettings;
@@ -56,6 +56,22 @@ pub(crate) fn normalize_settings(
         }
 
         let defaults = provider.provider.defaults();
+
+        if provider.provider.is_cli() {
+            match normalize_cli_command(&provider.base_url, provider.provider) {
+                Ok(command) => provider.base_url = command,
+                Err(error) => match mode {
+                    NormalizeMode::Load => {
+                        provider.base_url = defaults.base_url.to_string();
+                    }
+                    NormalizeMode::Save => {
+                        return Err(format!("「{}」的 CLI 路径无效: {error}", provider.name));
+                    }
+                },
+            }
+            // Model is optional for CLI providers (empty means use the CLI's default model).
+            continue;
+        }
 
         if provider.base_url.is_empty() {
             match mode {

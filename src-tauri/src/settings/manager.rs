@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use paperflow_adapters::{LlmConfig, normalize_base_url};
+use paperflow_adapters::{LlmConfig, normalize_base_url, normalize_cli_command};
 
 use crate::credentials::{CredentialStore, backup_corrupt_file, write_private_atomic};
 
@@ -224,6 +224,17 @@ impl SettingsManager {
         input: &LlmProbeInput,
         require_model: bool,
     ) -> Result<LlmConfig, String> {
+        if input.provider.is_cli() {
+            let command = normalize_cli_command(&input.base_url, input.provider)?;
+            return Ok(LlmConfig {
+                api_key: String::new(),
+                base_url: command,
+                model: input.model.trim().to_string(),
+                provider: input.provider,
+                compat: input.compat.clone(),
+            });
+        }
+
         let base_url = normalize_base_url(&input.base_url)?;
         let model = input.model.trim().to_string();
         if require_model && model.is_empty() {

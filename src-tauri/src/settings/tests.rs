@@ -629,3 +629,86 @@ fn tauri_security_baseline_enforces_csp_and_window_capability() {
     assert_eq!(capability["identifier"], "default");
     assert_eq!(capability["windows"], serde_json::json!(["main"]));
 }
+
+#[test]
+fn saves_reloads_and_probes_local_cli_providers_without_api_key_or_model() {
+    let dir = temp_dir("cli-providers");
+    let manager = SettingsManager::load(dir.clone());
+
+    let saved = manager
+        .save(&LlmSettingsInput {
+            active_id: "claude-local".into(),
+            providers: vec![
+                provider(
+                    "claude-local",
+                    "Claude Code CLI（本地）",
+                    "/Users/example/.local/bin/claude",
+                    "",
+                    ProviderProfileId::ClaudeCli,
+                ),
+                provider(
+                    "codex-local",
+                    "Codex CLI（本地）",
+                    "codex",
+                    "gpt-5.4",
+                    ProviderProfileId::CodexCli,
+                ),
+                provider(
+                    "gemini-local",
+                    "Gemini CLI（本地）",
+                    "",
+                    "",
+                    ProviderProfileId::GeminiCli,
+                ),
+            ],
+        })
+        .expect("CLI providers should save without HTTP base URL or API key");
+
+    assert_eq!(saved.active_id, "claude-local");
+    assert_eq!(saved.providers[0].provider, ProviderProfileId::ClaudeCli);
+    assert_eq!(
+        saved.providers[0].base_url,
+        "/Users/example/.local/bin/claude"
+    );
+    assert_eq!(saved.providers[1].provider, ProviderProfileId::CodexCli);
+    assert_eq!(saved.providers[2].provider, ProviderProfileId::GeminiCli);
+    assert_eq!(saved.providers[2].base_url, "gemini");
+
+    let active = manager.shared().read().unwrap().clone();
+    assert!(active.is_cli());
+    assert!(active.is_configured());
+    assert_eq!(active.cache_model_key(), "claude_cli:default");
+
+    let probe = manager
+        .resolve_probe(
+            &LlmProbeInput {
+                provider_id: Some("claude-local".into()),
+                base_url: "claude".into(),
+                model: String::new(),
+                provider: ProviderProfileId::ClaudeCli,
+                compat: LlmCompat::default(),
+                api_key: None,
+            },
+            true,
+        )
+        .expect("CLI probe must allow blank model and blank API key");
+    assert!(probe.is_cli());
+    assert_eq!(probe.base_url, "claude");
+
+    let reloaded = SettingsManager::load(dir.clone());
+    assert_eq!(reloaded.current().providers.len(), 3);
+    assert_eq!(
+        reloaded.current().providers[0].provider,
+        ProviderProfileId::ClaudeCli
+    );
+    assert_eq!(
+        reloaded.current().providers[1].provider,
+        ProviderProfileId::CodexCli
+    );
+    assert_eq!(
+        reloaded.current().providers[2].provider,
+        ProviderProfileId::GeminiCli
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}

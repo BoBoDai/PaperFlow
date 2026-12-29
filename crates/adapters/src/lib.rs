@@ -14,10 +14,10 @@ pub mod storage;
 pub use arxiv::ArxivHttpClient;
 pub use pdf::PdfFetcher;
 pub use llm::{
-    base_url_host, normalize_base_url, provider_catalog, ConnectionTestResult,
-    EffectiveCapabilities, LlmCompat, LlmConfig, LlmEndpointError, LlmErrorKind, LlmModelList,
-    LlmProvider, MaxTokensField, OpenAiCompatibleClient, ProviderProfileId,
-    ProviderProfileInfo, ReviewProvider, ThinkingFormat, ThinkingMode,
+    base_url_host, normalize_base_url, normalize_cli_command, provider_catalog,
+    ConnectionTestResult, EffectiveCapabilities, LlmCompat, LlmConfig, LlmEndpointError,
+    LlmErrorKind, LlmModelList, LlmProvider, MaxTokensField, OpenAiCompatibleClient,
+    ProviderProfileId, ProviderProfileInfo, ReviewProvider, ThinkingFormat, ThinkingMode,
 };
 pub use openalex::OpenAlexHttpClient;
 pub use search::PaperSearch;

@@ -540,3 +540,181 @@ fn rejects_review_that_is_not_json() {
         Err(Error::InvalidLlmOutput(_))
     ));
 }
+
+#[test]
+fn cli_args_disable_tools_and_enforce_sandbox_across_providers() {
+    let sandbox = std::path::Path::new("/tmp/paperflow-sandbox");
+
+    let claude_default = build_cli_args(
+        ProviderProfileId::ClaudeCli,
+        "",
+        "You are an analyst.",
+        sandbox,
+    );
+    assert!(claude_default.contains(&"-p".to_string()));
+    assert!(claude_default.contains(&"--no-session-persistence".to_string()));
+    assert!(claude_default.contains(&"--disable-slash-commands".to_string()));
+    let tools_pos = claude_default
+        .iter()
+        .position(|arg| arg == "--tools")
+        .expect("claude args must pass --tools");
+    assert_eq!(claude_default.get(tools_pos + 1).map(String::as_str), Some(""));
+    assert!(!claude_default.contains(&"--model".to_string()));
+    assert!(!claude_default.contains(&"--dangerously-skip-permissions".to_string()));
+
+    let claude_model = build_cli_args(
+        ProviderProfileId::ClaudeCli,
+        "sonnet",
+        "sys",
+        sandbox,
+    );
+    assert!(claude_model.windows(2).any(|w| w == ["--model", "sonnet"]));
+
+    let codex = build_cli_args(ProviderProfileId::CodexCli, "gpt-5.4", "", sandbox);
+    assert_eq!(codex.first().map(String::as_str), Some("exec"));
+    assert!(codex.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+    assert!(codex.contains(&"--ephemeral".to_string()));
+    assert!(codex.contains(&"--skip-git-repo-check".to_string()));
+    assert_eq!(codex.last().map(String::as_str), Some("-"));
+    assert!(!codex.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
+    assert!(!codex.contains(&"workspace-write".to_string()));
+
+    let gemini = build_cli_args(ProviderProfileId::GeminiCli, "gemini-2.5-pro", "", sandbox);
+    assert!(gemini.windows(2).any(|w| w == ["--output-format", "stream-json"]));
+    assert!(gemini.windows(2).any(|w| w == ["-e", "none"]));
+    assert!(gemini.windows(2).any(|w| w == ["-m", "gemini-2.5-pro"]));
+    assert!(!gemini.contains(&"--yolo".to_string()));
+}
+
+#[test]
+fn cli_stream_parser_extracts_claude_deltas_and_errors() {
+    let mut parser = CliStreamParser::new(ProviderProfileId::ClaudeCli);
+    let mut deltas = Vec::new();
+    let mut collect = |chunk: String| deltas.push(chunk);
+
+    parser.feed_line(
+        r#"{"type":"system","subtype":"init","model":"claude-sonnet-4-5"}"#,
+        &mut collect,
+    );
+    parser.feed_line(
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"你好"}}}"#,
+        &mut collect,
+    );
+    parser.feed_line(
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"世界"}}}"#,
+        &mut collect,
+    );
+    // Final result must not duplicate text already streamed as deltas.
+    parser.feed_line(
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"你好世界"}"#,
+        &mut collect,
+    );
+
+    assert_eq!(parser.observed_model.as_deref(), Some("claude-sonnet-4-5"));
+    assert!(parser.error.is_none());
+    let final_text = parser.finish(&mut collect);
+    assert_eq!(final_text, "你好世界");
+    assert_eq!(deltas, vec!["你好", "世界"]);
+
+    let mut err_parser = CliStreamParser::new(ProviderProfileId::ClaudeCli);
+    err_parser.feed_line(
+        r#"{"type":"result","is_error":true,"result":"Not logged in"}"#,
+        &mut |_| {},
+    );
+    assert_eq!(err_parser.error.as_deref(), Some("Not logged in"));
+}
+
+#[test]
+fn cli_stream_parser_extracts_codex_updates_without_duplication() {
+    let mut parser = CliStreamParser::new(ProviderProfileId::CodexCli);
+    let mut deltas = Vec::new();
+    let mut collect = |chunk: String| deltas.push(chunk);
+
+    parser.feed_line(
+        r#"{"type":"item.updated","item":{"id":"item_1","type":"agent_message","text":"Hello"}}"#,
+        &mut collect,
+    );
+    parser.feed_line(
+        r#"{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Hello world"}}"#,
+        &mut collect,
+    );
+    // Non-agent items must be ignored.
+    parser.feed_line(
+        r#"{"type":"item.completed","item":{"id":"item_2","type":"reasoning","text":"secret thoughts"}}"#,
+        &mut collect,
+    );
+
+    let final_text = parser.finish(&mut collect);
+    assert_eq!(final_text, "Hello world");
+    assert_eq!(deltas, vec!["Hello", " world"]);
+
+    let mut failed = CliStreamParser::new(ProviderProfileId::CodexCli);
+    failed.feed_line(
+        r#"{"type":"turn.failed","error":{"message":"auth expired"}}"#,
+        &mut |_| {},
+    );
+    assert_eq!(failed.error.as_deref(), Some("auth expired"));
+}
+
+#[test]
+fn cli_stream_parser_extracts_gemini_deltas_and_errors() {
+    let mut parser = CliStreamParser::new(ProviderProfileId::GeminiCli);
+    let mut deltas = Vec::new();
+    let mut collect = |chunk: String| deltas.push(chunk);
+
+    parser.feed_line(
+        r#"{"type":"init","model":"gemini-2.5-pro"}"#,
+        &mut collect,
+    );
+    parser.feed_line(
+        r#"{"type":"message","role":"assistant","content":"一句话：","delta":true}"#,
+        &mut collect,
+    );
+    parser.feed_line(
+        r#"{"type":"message","role":"assistant","content":"测试摘要","delta":true}"#,
+        &mut collect,
+    );
+    parser.feed_line(r#"{"type":"result","status":"success"}"#, &mut collect);
+
+    assert_eq!(parser.observed_model.as_deref(), Some("gemini-2.5-pro"));
+    let final_text = parser.finish(&mut collect);
+    assert_eq!(final_text, "一句话：测试摘要");
+    assert_eq!(deltas, vec!["一句话：", "测试摘要"]);
+
+    let mut failed = CliStreamParser::new(ProviderProfileId::GeminiCli);
+    failed.feed_line(
+        r#"{"type":"result","status":"error","error":{"message":"quota exceeded"}}"#,
+        &mut |_| {},
+    );
+    assert_eq!(failed.error.as_deref(), Some("quota exceeded"));
+}
+
+#[test]
+fn cli_config_cache_model_key_and_prompt_formatting() {
+    let config = LlmConfig {
+        api_key: String::new(),
+        base_url: "claude".into(),
+        model: String::new(),
+        provider: ProviderProfileId::ClaudeCli,
+        compat: LlmCompat::default(),
+    };
+    assert!(config.is_cli());
+    assert!(config.is_configured());
+    assert_eq!(config.cache_model_key(), "claude_cli:default");
+
+    let messages = vec![
+        serde_json::json!({ "role": "system", "content": "Be brief." }),
+        serde_json::json!({ "role": "user", "content": "Summarize." }),
+    ];
+    let (claude_sys, claude_stdin) =
+        format_messages_for_cli(ProviderProfileId::ClaudeCli, &messages);
+    assert!(claude_sys.contains("Be brief."));
+    assert!(claude_sys.contains("Do not call any tools"));
+    assert_eq!(claude_stdin, "Summarize.");
+
+    let (codex_sys, codex_stdin) = format_messages_for_cli(ProviderProfileId::CodexCli, &messages);
+    assert!(codex_sys.is_empty());
+    assert!(codex_stdin.contains("<system_instructions>"));
+    assert!(codex_stdin.contains("Be brief."));
+    assert!(codex_stdin.contains("Summarize."));
+}

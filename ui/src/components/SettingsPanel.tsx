@@ -72,6 +72,14 @@ function newProviderId(): string {
   return `provider-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function isCliProvider(provider: ProviderProfileId): boolean {
+  return (
+    provider === 'claude_cli' ||
+    provider === 'codex_cli' ||
+    provider === 'gemini_cli'
+  );
+}
+
 function thinkingModeLabel(mode: ThinkingMode): string {
   switch (mode) {
     case 'disabled':
@@ -267,12 +275,18 @@ export default function SettingsPanel({
     const profile = catalog.find((item) => item.id === profileId);
     if (!profile || !selected) return;
 
+    const targetIsCli = isCliProvider(profile.id);
+    const prevIsCli = isCliProvider(selected.provider);
+
     updateProvider((provider) => ({
       ...provider,
       provider: profile.id,
       name: profile.id === 'custom' ? provider.name : profile.label,
-      base_url: profile.default_base_url || provider.base_url,
-      model: profile.default_model || provider.model,
+      base_url:
+        profile.default_base_url || (prevIsCli ? '' : provider.base_url),
+      model: targetIsCli
+        ? ''
+        : profile.default_model || (prevIsCli ? '' : provider.model),
       compat: {},
     }));
 
@@ -465,6 +479,7 @@ export default function SettingsPanel({
 
   if (!open) return null;
 
+  const selectedIsCli = selected ? isCliProvider(selected.provider) : false;
   const keyDraft = selected ? keyDrafts[selected.id] ?? '' : '';
   const models = selected ? modelsByProvider[selected.id] ?? [] : [];
   const probe = selected ? probes[selected.id] : undefined;
@@ -524,15 +539,24 @@ export default function SettingsPanel({
                     {provider.name || '未命名服务商'}
                   </span>
                   <span className="truncate text-[11px] text-fg-dim">
-                    {provider.model || '未设置模型'}
+                    {provider.model ||
+                      (isCliProvider(provider.provider)
+                        ? 'CLI 默认模型'
+                        : '未设置模型')}
                   </span>
                 </span>
                 <span
                   className={`flex-none text-[10px] ${
-                    provider.has_api_key ? 'text-ok' : 'text-fg-dim'
+                    isCliProvider(provider.provider) || provider.has_api_key
+                      ? 'text-ok'
+                      : 'text-fg-dim'
                   }`}
                 >
-                  {provider.has_api_key ? '已配置' : '未配置'}
+                  {isCliProvider(provider.provider)
+                    ? '本地 CLI'
+                    : provider.has_api_key
+                      ? '已配置'
+                      : '未配置'}
                 </span>
                 {provider.id === settings.active_id && (
                   <span className="flex-none rounded-full bg-[rgba(110,168,254,0.16)] px-1.5 py-px text-[10px] text-accent">
@@ -673,11 +697,17 @@ export default function SettingsPanel({
                     </SettingsCard>
 
                     <SettingsCard
-                      title="连接"
-                      description="Base URL 指向 OpenAI 兼容端点；API Key 只写不读。"
+                      title={selectedIsCli ? '本地 CLI' : '连接'}
+                      description={
+                        selectedIsCli
+                          ? '直接调用本机已登录的 CLI。默认禁用工具调用并在隔离空目录运行，防止 PDF 提示词注入。'
+                          : 'Base URL 指向 OpenAI 兼容端点；API Key 只写不读。'
+                      }
                     >
                 <label className={fieldClass}>
-                  <span className={fieldLabelClass}>Base URL</span>
+                  <span className={fieldLabelClass}>
+                    {selectedIsCli ? 'CLI 命令或绝对路径' : 'Base URL'}
+                  </span>
                   <input
                     className={inputClass}
                     value={selected.base_url}
@@ -685,13 +715,18 @@ export default function SettingsPanel({
                       updateField('base_url', event.target.value)
                     }
                     placeholder={
-                      selectedProfile?.default_base_url ||
-                      'https://gateway.example/v1'
+                      selectedIsCli
+                        ? selectedProfile?.default_base_url ||
+                          '/Users/you/.local/bin/claude'
+                        : selectedProfile?.default_base_url ||
+                          'https://gateway.example/v1'
                     }
                     spellCheck={false}
                   />
                 </label>
 
+                {!selectedIsCli && (
+                  <>
                 <label className={fieldClass}>
                   <span className={fieldLabelClass}>API Key</span>
                   <div className="flex gap-1.5">
@@ -738,14 +773,22 @@ export default function SettingsPanel({
                     )}
                   </div>
                 )}
+                  </>
+                )}
                     </SettingsCard>
 
                     <SettingsCard
                       title="模型"
-                      description="选择服务商提供的模型，或手动填写模型 ID。"
+                      description={
+                        selectedIsCli
+                          ? '可选覆盖模型名，留空则使用该 CLI 的默认模型。点击「测试连接」验证本机 CLI 与登录态。'
+                          : '选择服务商提供的模型，或手动填写模型 ID。'
+                      }
                     >
                 <label className={fieldClass}>
-                  <span className={fieldLabelClass}>模型</span>
+                  <span className={fieldLabelClass}>
+                    {selectedIsCli ? '模型（可选）' : '模型'}
+                  </span>
                   <div className="flex flex-wrap gap-1.5">
                     <input
                       className={`${inputClass} min-w-0 flex-1 basis-40`}
@@ -755,8 +798,10 @@ export default function SettingsPanel({
                         updateField('model', event.target.value)
                       }
                       placeholder={
-                        selectedProfile?.default_model ||
-                        '手动输入模型 ID'
+                        selectedIsCli
+                          ? '留空则使用 CLI 默认模型'
+                          : selectedProfile?.default_model ||
+                            '手动输入模型 ID'
                       }
                       spellCheck={false}
                     />
@@ -766,7 +811,11 @@ export default function SettingsPanel({
                       onClick={() => void fetchModels(selected)}
                       disabled={modelsLoading[selected.id] === true}
                     >
-                      {modelsLoading[selected.id] ? '拉取中…' : '拉取模型'}
+                      {modelsLoading[selected.id]
+                        ? '拉取中…'
+                        : selectedIsCli
+                          ? '常用模型'
+                          : '拉取模型'}
                     </button>
                     <button
                       type="button"
@@ -809,6 +858,7 @@ export default function SettingsPanel({
                 )}
                     </SettingsCard>
 
+                {!selectedIsCli && (
                 <details className="rounded-xl border border-border bg-bg p-4">
                   <summary className="cursor-pointer text-[13px] font-medium">
                     高级兼容性
@@ -953,6 +1003,7 @@ export default function SettingsPanel({
                     </label>
                   </div>
                 </details>
+                )}
 
                 <div className="mt-1.5 flex gap-2">
                   <button
@@ -985,7 +1036,9 @@ export default function SettingsPanel({
               ? '网络设置修改后立即生效。'
               : saved
                 ? '已保存'
-                : 'API key 保存在本机 credentials.json，不会写入日志。'}
+                : selectedIsCli
+                  ? '本地 CLI 复用本机登录态，默认禁用工具调用。'
+                  : 'API key 保存在本机 credentials.json，不会写入日志。'}
           </span>
           <div className="flex gap-2">
             <button
