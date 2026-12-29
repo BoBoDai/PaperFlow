@@ -223,7 +223,7 @@ SSE 处理：
 
 ## 13. 当前边界
 
-- `PaperStore` 只有 trait，没有 SQLite 实现；摘要缓存键已定义。
+- `SqlitePaperStore` 已落地（`{app_data_dir}/paperflow.db`，WAL 模式 + Unix `0600`，支持收藏/已读、FTS5 本地全文搜、按 `(paper_id, model, prompt_version)` 缓存摘要与完整审稿）。
 - 后台调度 / 系统通知未实现。
 - ts-rs 未接入，类型镜像仍是手写。
 - 全文问答是字符预算截断，不是 RAG；扫描版 PDF 无 OCR。

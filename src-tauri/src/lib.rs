@@ -13,7 +13,9 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use paperflow_adapters::{ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient, PdfFetcher};
+use paperflow_adapters::{
+    ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient, PdfFetcher, SqlitePaperStore,
+};
 use paperflow_usecases::App;
 use settings::SettingsManager;
 use tasks::TaskRegistry;
@@ -27,6 +29,7 @@ pub struct AppState {
     pub app: Arc<App<ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient>>,
     pub settings: SettingsManager,
     pub pdf: Arc<PdfFetcher>,
+    pub store: Arc<SqlitePaperStore>,
     pub tasks: Arc<TaskRegistry>,
 }
 
@@ -101,12 +104,21 @@ pub fn run() {
             }
 
             let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-            let settings = SettingsManager::load(config_dir);
+            let settings = SettingsManager::load(config_dir.clone());
 
             let arxiv = ArxivHttpClient::new().map_err(|e| e.to_string())?;
             let openalex = OpenAlexHttpClient::new().map_err(|e| e.to_string())?;
             arxiv.set_direct(settings.academic_direct());
             openalex.set_direct(settings.academic_direct());
+
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| config_dir.clone());
+            let store = Arc::new(
+                SqlitePaperStore::open(data_dir.join("paperflow.db"))
+                    .map_err(|e| e.to_string())?,
+            );
 
             let pdf_cache_dir = app
                 .path()
@@ -120,6 +132,7 @@ pub fn run() {
                 app: Arc::new(App::new(arxiv, llm, openalex)),
                 settings,
                 pdf,
+                store,
                 tasks: Arc::new(TaskRegistry::default()),
             });
 
@@ -141,6 +154,12 @@ pub fn run() {
             commands::review_paper,
             commands::download_pdf,
             commands::cancel_request,
+            commands::toggle_save_paper,
+            commands::set_paper_read,
+            commands::get_paper_states,
+            commands::list_library,
+            commands::get_cached_summary,
+            commands::get_cached_review,
         ])
         .run(tauri::generate_context!())
         .expect("PaperFlow 启动失败");

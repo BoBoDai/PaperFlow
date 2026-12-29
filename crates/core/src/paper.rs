@@ -10,6 +10,7 @@ pub enum Source {
     Arxiv,
     SemanticScholar,
     OpenAlex,
+    Local,
 }
 
 impl Source {
@@ -18,6 +19,7 @@ impl Source {
             Source::Arxiv => "arxiv",
             Source::SemanticScholar => "semantic_scholar",
             Source::OpenAlex => "openalex",
+            Source::Local => "local",
         }
     }
 }
@@ -56,6 +58,33 @@ pub struct FeedPage {
 pub struct SearchResponse {
     pub papers: Vec<Paper>,
     pub query: String,
+}
+
+/// Filter for browsing the local paper library.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryFilter {
+    #[default]
+    All,
+    Saved,
+    Read,
+}
+
+/// Persisted user state for a paper in the local store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaperState {
+    pub id: String,
+    pub is_saved: bool,
+    pub is_read: bool,
+}
+
+/// Paper paired with its persisted library flags.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LibraryPaper {
+    pub paper: Paper,
+    pub is_saved: bool,
+    pub is_read: bool,
+    pub updated_at: DateTime<Utc>,
 }
 
 impl Paper {

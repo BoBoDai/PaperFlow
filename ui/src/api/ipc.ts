@@ -9,14 +9,18 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
   ConnectionTestResult,
   FeedPage,
+  LibraryFilter,
+  LibraryPaper,
   LlmModelList,
   LlmProbeInput,
   LlmSettingsInput,
   LlmSettingsView,
   Paper,
+  PaperState,
   ProviderProfileInfo,
   QaRequest,
   QaResponse,
+  ReviewContext,
   ReviewRequest,
   ReviewResult,
   SearchResponse,
@@ -176,4 +180,41 @@ export async function downloadPdf(url: string): Promise<ArrayBuffer> {
 
   const buffer = await shared;
   return buffer.slice(0);
+}
+
+export async function toggleSavePaper(paper: Paper): Promise<boolean> {
+  return invoke<boolean>('toggle_save_paper', { paper });
+}
+
+export async function setPaperRead(paper: Paper, read: boolean): Promise<void> {
+  return invoke<void>('set_paper_read', { paper, read });
+}
+
+export async function getPaperStates(ids: string[]): Promise<PaperState[]> {
+  if (ids.length === 0) return [];
+  return invoke<PaperState[]>('get_paper_states', { ids });
+}
+
+export async function listLibrary(
+  filter: LibraryFilter,
+  query: string | null = null,
+  limit = 100,
+): Promise<LibraryPaper[]> {
+  return invoke<LibraryPaper[]>('list_library', { filter, query, limit });
+}
+
+export async function getCachedSummary(
+  paperId: string,
+): Promise<Summary | null> {
+  return invoke<Summary | null>('get_cached_summary', { paperId });
+}
+
+export async function getCachedReview(
+  paperId: string,
+  context: ReviewContext,
+): Promise<ReviewResult | null> {
+  return invoke<ReviewResult | null>('get_cached_review', {
+    paperId,
+    context,
+  });
 }

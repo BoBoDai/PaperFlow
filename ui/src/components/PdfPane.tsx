@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { pdfjs } from '../lib/pdfjs';
@@ -14,14 +14,50 @@ interface PdfPaneProps {
   onScaleChange: (scale: number) => void;
   onSelectionChange: (text: string) => void;
   onPageText: (page: number, text: string) => void;
+  getPageText: (page: number) => Promise<string>;
+}
+
+interface SearchHit {
+  page: number;
+  count: number;
 }
 
 const MIN_SCALE = 0.6;
 const MAX_SCALE = 2.5;
 const SCALE_STEP = 0.15;
+const MAX_SEARCH_PAGES = 400;
 
 function clampScale(scale: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+}
+
+function countOccurrences(haystack: string, needleLower: string): number {
+  if (!needleLower) return 0;
+  const lower = haystack.toLowerCase();
+  let count = 0;
+  let offset = 0;
+  while (true) {
+    const idx = lower.indexOf(needleLower, offset);
+    if (idx === -1) break;
+    count += 1;
+    offset = idx + needleLower.length;
+  }
+  return count;
+}
+
+function applyTextHighlights(container: HTMLDivElement | null, query: string) {
+  if (!container) return;
+  const needle = query.trim().toLowerCase();
+  const spans = container.querySelectorAll('span');
+  for (const span of spans) {
+    if (needle && (span.textContent ?? '').toLowerCase().includes(needle)) {
+      span.style.backgroundColor = 'rgba(250, 204, 21, 0.38)';
+      span.style.borderRadius = '2px';
+    } else {
+      span.style.backgroundColor = '';
+      span.style.borderRadius = '';
+    }
+  }
 }
 
 export default function PdfPane({
@@ -33,6 +69,7 @@ export default function PdfPane({
   onScaleChange,
   onSelectionChange,
   onPageText,
+  getPageText,
 }: PdfPaneProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
@@ -40,14 +77,34 @@ export default function PdfPane({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const basePageWidthRef = useRef<number | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchRequestRef = useRef(0);
 
   const [pageInput, setPageInput] = useState(String(page));
   const [rendering, setRendering] = useState(true);
   const [renderError, setRenderError] = useState<string | null>(null);
 
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeSearchQuery, setActiveSearchQuery] = useState('');
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [searchHitIndex, setSearchHitIndex] = useState(0);
+
   useEffect(() => {
     setPageInput(String(page));
   }, [page]);
+
+  // Reset search state when switching PDF documents.
+  useEffect(() => {
+    searchRequestRef.current += 1;
+    setSearchOpen(false);
+    setSearchQuery('');
+    setActiveSearchQuery('');
+    setSearchHits([]);
+    setSearchHitIndex(0);
+    setSearchBusy(false);
+  }, [doc]);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,15 +174,23 @@ export default function PdfPane({
         await textLayer.render();
         if (cancelled) return;
 
+        applyTextHighlights(layer, activeSearchQuery);
+
         onPageText(
           page,
           extractPageText(
-            textContent.items as unknown as Array<{ str?: string; hasEOL?: boolean }>,
+            textContent.items as unknown as Array<{
+              str?: string;
+              hasEOL?: boolean;
+            }>,
           ),
         );
       } catch (error: unknown) {
         if (cancelled) return;
-        if (error instanceof Error && error.name === 'RenderingCancelledException') {
+        if (
+          error instanceof Error &&
+          error.name === 'RenderingCancelledException'
+        ) {
           return;
         }
         setRenderError(ipcErrorMessage(error));
@@ -140,15 +205,113 @@ export default function PdfPane({
       textLayer?.cancel();
       loadedPage?.cleanup();
     };
-  }, [doc, page, scale, onPageText]);
+  }, [doc, page, scale, onPageText, activeSearchQuery]);
+
+  // Re-apply highlights immediately if the search query changes on the current page.
+  useEffect(() => {
+    applyTextHighlights(textLayerRef.current, activeSearchQuery);
+  }, [activeSearchQuery]);
 
   useEffect(() => {
     onSelectionChange('');
     window.getSelection()?.removeAllRanges();
   }, [page, scale, onSelectionChange]);
 
+  const closeSearch = useCallback(() => {
+    searchRequestRef.current += 1;
+    setSearchOpen(false);
+    setActiveSearchQuery('');
+    setSearchHits([]);
+    setSearchHitIndex(0);
+    setSearchBusy(false);
+  }, []);
+
+  const runSearch = useCallback(
+    async (raw: string) => {
+      const trimmed = raw.trim();
+      const requestId = ++searchRequestRef.current;
+
+      if (!trimmed) {
+        setActiveSearchQuery('');
+        setSearchHits([]);
+        setSearchHitIndex(0);
+        setSearchBusy(false);
+        return;
+      }
+
+      setActiveSearchQuery(trimmed);
+      setSearchBusy(true);
+
+      const needle = trimmed.toLowerCase();
+      const hits: SearchHit[] = [];
+      const limit = Math.min(numPages, MAX_SEARCH_PAGES);
+
+      try {
+        for (let pageNumber = 1; pageNumber <= limit; pageNumber += 1) {
+          if (requestId !== searchRequestRef.current) return;
+          const text = await getPageText(pageNumber);
+          if (requestId !== searchRequestRef.current) return;
+          const count = countOccurrences(text, needle);
+          if (count > 0) {
+            hits.push({ page: pageNumber, count });
+          }
+        }
+
+        if (requestId !== searchRequestRef.current) return;
+        setSearchHits(hits);
+        if (hits.length > 0) {
+          const nextIdx = Math.max(
+            0,
+            hits.findIndex((hit) => hit.page >= page),
+          );
+          setSearchHitIndex(nextIdx);
+          const targetHit = hits[nextIdx];
+          if (targetHit && targetHit.page !== page) {
+            onPageChange(targetHit.page);
+          }
+        } else {
+          setSearchHitIndex(0);
+        }
+      } finally {
+        if (requestId === searchRequestRef.current) {
+          setSearchBusy(false);
+        }
+      }
+    },
+    [numPages, getPageText, page, onPageChange],
+  );
+
+  const stepSearch = useCallback(
+    (delta: number) => {
+      if (searchHits.length === 0) return;
+      const nextIndex =
+        (searchHitIndex + delta + searchHits.length) % searchHits.length;
+      setSearchHitIndex(nextIndex);
+      const hit = searchHits[nextIndex];
+      if (hit) onPageChange(hit.page);
+    },
+    [searchHits, searchHitIndex, onPageChange],
+  );
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setSearchOpen(true);
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 0);
+        return;
+      }
+
+      if (event.key === 'Escape' && searchOpen) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeSearch();
+        return;
+      }
+
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -187,9 +350,10 @@ export default function PdfPane({
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [page, numPages, scale, onPageChange, onScaleChange]);
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () =>
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, [page, numPages, scale, searchOpen, closeSearch, onPageChange, onScaleChange]);
 
   const fitWidth = () => {
     const container = scrollContainerRef.current;
@@ -226,6 +390,8 @@ export default function PdfPane({
     onSelectionChange(text.slice(0, 20_000));
   };
 
+  const totalMatches = searchHits.reduce((sum, hit) => sum + hit.count, 0);
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs">
@@ -260,9 +426,29 @@ export default function PdfPane({
         <span className="flex-1" />
 
         <button
+          className={`rounded-md border px-2.5 py-1 text-xs ${
+            searchOpen
+              ? 'border-accent text-accent'
+              : 'border-border text-fg-dim hover:border-accent hover:text-accent'
+          }`}
+          onClick={() => {
+            if (searchOpen) {
+              closeSearch();
+            } else {
+              setSearchOpen(true);
+              window.setTimeout(() => searchInputRef.current?.focus(), 0);
+            }
+          }}
+          title="文内搜索（Cmd/Ctrl+F）"
+        >
+          查找
+        </button>
+
+        <button
           className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
           onClick={() => onScaleChange(clampScale(scale - SCALE_STEP))}
           disabled={scale <= MIN_SCALE}
+          aria-label="缩小"
         >
           −
         </button>
@@ -290,6 +476,69 @@ export default function PdfPane({
         </button>
       </div>
 
+      {searchOpen && (
+        <div className="flex items-center gap-2 border-b border-border bg-bg-raised px-3 py-1.5 text-xs">
+          <input
+            ref={searchInputRef}
+            className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 py-1 text-xs text-fg outline-none focus:border-accent"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                if (
+                  searchQuery.trim() === activeSearchQuery &&
+                  searchHits.length > 0
+                ) {
+                  stepSearch(event.shiftKey ? -1 : 1);
+                } else {
+                  void runSearch(searchQuery);
+                }
+              }
+            }}
+            placeholder="在 PDF 内搜索关键词…（Enter 查找 / 下一个，Shift+Enter 上一个）"
+            spellCheck={false}
+          />
+          <button
+            className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+            onClick={() => void runSearch(searchQuery)}
+            disabled={searchBusy || !searchQuery.trim()}
+          >
+            {searchBusy ? '搜索中…' : '查找'}
+          </button>
+          {activeSearchQuery && !searchBusy && (
+            <span className="shrink-0 text-fg-dim">
+              {searchHits.length > 0
+                ? `${searchHitIndex + 1}/${searchHits.length} 页（共 ${totalMatches} 处）`
+                : '无匹配'}
+            </span>
+          )}
+          <button
+            className="rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+            onClick={() => stepSearch(-1)}
+            disabled={searchHits.length === 0}
+            aria-label="上一个匹配页"
+          >
+            ↑
+          </button>
+          <button
+            className="rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+            onClick={() => stepSearch(1)}
+            disabled={searchHits.length === 0}
+            aria-label="下一个匹配页"
+          >
+            ↓
+          </button>
+          <button
+            className="rounded-md px-1.5 py-1 text-fg-dim hover:bg-bg-hover hover:text-fg"
+            onClick={closeSearch}
+            aria-label="关闭查找"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {renderError && (
         <div className="mx-3 my-2 rounded-lg border border-danger px-3 py-2 text-[12.5px] text-danger">
           {renderError}
@@ -306,10 +555,10 @@ export default function PdfPane({
           className="relative flex-none bg-white shadow-[0_6px_24px_rgba(0,0,0,0.45)]"
           ref={pageRef}
         >
-          <canvas className="block" ref={canvasRef} />
-          <div className="textLayer" ref={textLayerRef} />
+          <canvas ref={canvasRef} className="block" />
+          <div ref={textLayerRef} className="textLayer" />
           {rendering && (
-            <div className="absolute inset-0 grid place-items-center bg-white/70 text-xs text-[#444]">
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[rgba(18,20,26,0.35)] text-xs text-fg">
               渲染中…
             </div>
           )}

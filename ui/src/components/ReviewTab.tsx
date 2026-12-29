@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { cancelRequest, nextRequestId, reviewPaper } from '../api/ipc';
+import {
+  cancelRequest,
+  getCachedReview,
+  nextRequestId,
+  reviewPaper,
+} from '../api/ipc';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type {
   Paper,
@@ -134,6 +139,7 @@ export default function ReviewTab({
   onFollowUp,
 }: ReviewTabProps) {
   const [review, setReview] = useState<ReviewResult | null>(null);
+  const [cacheChecked, setCacheChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [extracting, setExtracting] = useState<{
@@ -215,10 +221,53 @@ export default function ReviewTab({
     [cancelActive, getFullText, paper],
   );
 
-  // When opened directly on the review tab, automatically start full-text
-  // review once the PDF is ready (or abstract-only review if no PDF exists).
+  // Check SQLite review cache first so reopening a paper restores its saved
+  // review for the active model without spending tokens again.
   useEffect(() => {
-    if (!active || !autoStart || autoStartedRef.current || review || busy) {
+    let cancelled = false;
+    const preferredContext = pdfReady ? 'full_text' : 'abstract';
+
+    getCachedReview(paper.id, preferredContext)
+      .then((cached) => {
+        if (cancelled) return;
+        if (cached) {
+          setReview((current) => {
+            if (
+              current &&
+              current.context === 'full_text' &&
+              cached.context === 'abstract'
+            ) {
+              return current;
+            }
+            return cached;
+          });
+          autoStartedRef.current = true;
+        }
+      })
+      .catch(() => {
+        // Cache lookup is best-effort.
+      })
+      .finally(() => {
+        if (!cancelled) setCacheChecked(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [paper.id, pdfReady]);
+
+  // When opened directly on the review tab, automatically start full-text
+  // review once the PDF is ready (or abstract-only review if no PDF exists),
+  // unless a cached review was already loaded.
+  useEffect(() => {
+    if (
+      !active ||
+      !autoStart ||
+      !cacheChecked ||
+      autoStartedRef.current ||
+      review ||
+      busy
+    ) {
       return;
     }
     if (pdfReady) {
@@ -228,7 +277,17 @@ export default function ReviewTab({
       autoStartedRef.current = true;
       void runReview('abstract');
     }
-  }, [active, autoStart, pdfReady, pdfFailed, paper.pdf_url, review, busy, runReview]);
+  }, [
+    active,
+    autoStart,
+    cacheChecked,
+    pdfReady,
+    pdfFailed,
+    paper.pdf_url,
+    review,
+    busy,
+    runReview,
+  ]);
 
   const copyMarkdown = async () => {
     if (!review) return;

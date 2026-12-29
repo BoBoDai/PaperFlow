@@ -1,23 +1,44 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
 
 import {
   browseFeed,
   cancelRequest,
+  getCachedSummary,
   getLlmSettings,
+  getPaperStates,
   health,
   isTauri,
+  listLibrary,
   nextRequestId,
   searchPapers,
+  setPaperRead,
   summarizePaperStream,
+  toggleSavePaper,
 } from './api/ipc';
 import type { AiPanelTab } from './components/AiPanel';
 import ReaderView from './components/ReaderView';
 import SettingsPanel from './components/SettingsPanel';
 import { ipcErrorMessage } from './lib/ipcError';
-import type { LlmSettingsView, Paper, Source, Summary } from './types';
+import type {
+  LibraryFilter,
+  LibraryPaper,
+  LlmSettingsView,
+  Paper,
+  Source,
+  Summary,
+} from './types';
 
 type Conn = 'checking' | 'ok' | 'error';
-type View = 'feed' | 'search';
+type View = 'feed' | 'search' | 'library';
+
+const MAX_LOCAL_PDF_BYTES = 32 * 1024 * 1024;
 
 const FEED_PAGE_SIZE = 12;
 const SEARCH_PAGE_STEP = 15;
@@ -118,6 +139,37 @@ function formatBibtex(paper: Paper): string {
   return `@${entryType}{${citeKey},\n${fields.join(',\n')}\n}`;
 }
 
+function looksLikePdfBytes(bytes: Uint8Array): boolean {
+  const limit = Math.min(bytes.length, 1028);
+  for (let i = 0; i + 4 < limit; i += 1) {
+    if (
+      bytes[i] === 0x25 && // %
+      bytes[i + 1] === 0x50 && // P
+      bytes[i + 2] === 0x44 && // D
+      bytes[i + 3] === 0x46 && // F
+      bytes[i + 4] === 0x2d // -
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function localPdfId(name: string, bytes: Uint8Array): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < name.length; i += 1) {
+    hash ^= name.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const sampleLen = Math.min(bytes.length, 4096);
+  for (let i = 0; i < sampleLen; i += 1) {
+    hash ^= bytes[i] ?? 0;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  hash ^= bytes.length;
+  return `local:${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 function titleKey(title: string): string {
   return title
     .toLowerCase()
@@ -187,18 +239,99 @@ export default function App() {
   const [feedError, setFeedError] = useState<string | null>(null);
   const [feedSource, setFeedSource] = useState<Source | null>(null);
   const [feedUpdatedAt, setFeedUpdatedAt] = useState<string | null>(null);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+
+  const [paperStates, setPaperStates] = useState<
+    Record<string, { is_saved: boolean; is_read: boolean }>
+  >({});
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
+  const [libraryQuery, setLibraryQuery] = useState('');
+  const [libraryPapers, setLibraryPapers] = useState<LibraryPaper[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+
+  const [localPdf, setLocalPdf] = useState<{
+    paper: Paper;
+    buffer: ArrayBuffer;
+  } | null>(null);
+  const [localPdfError, setLocalPdfError] = useState<string | null>(null);
 
   const feedRequestId = useRef(0);
   const feedSourceRef = useRef<Source | null>(null);
   const searchRequestId = useRef(0);
+  const libraryRequestId = useRef(0);
   const summaryRequestId = useRef(0);
   const summaryTaskIdRef = useRef<string | null>(null);
   const summaryCacheRef = useRef(new Map<string, Summary>());
   const activeModelKeyRef = useRef('');
   const copyTimerRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const feedLoadingRef = useRef(false);
   const feedSentinelRef = useRef<HTMLDivElement | null>(null);
   const lastFeedKey = useRef('');
+
+  const syncStates = useCallback((list: Paper[]) => {
+    if (!isTauri() || list.length === 0) return;
+    const ids = list.map((item) => item.id);
+    getPaperStates(ids)
+      .then((states) => {
+        if (states.length === 0) return;
+        setPaperStates((current) => {
+          const next = { ...current };
+          for (const state of states) {
+            next[state.id] = {
+              is_saved: state.is_saved,
+              is_read: state.is_read,
+            };
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        // State badges are best-effort.
+      });
+  }, []);
+
+  const loadLibrary = useCallback(
+    async (filter: LibraryFilter, rawQuery: string) => {
+      if (!isTauri()) return;
+      const requestId = ++libraryRequestId.current;
+      setLibraryLoading(true);
+      setLibraryError(null);
+      try {
+        const rows = await listLibrary(filter, rawQuery.trim() || null, 150);
+        if (requestId !== libraryRequestId.current) return;
+        setLibraryPapers(rows);
+        setPaperStates((current) => {
+          const next = { ...current };
+          for (const row of rows) {
+            next[row.paper.id] = {
+              is_saved: row.is_saved,
+              is_read: row.is_read,
+            };
+          }
+          return next;
+        });
+      } catch (e: unknown) {
+        if (requestId === libraryRequestId.current) {
+          setLibraryError(ipcErrorMessage(e));
+        }
+      } finally {
+        if (requestId === libraryRequestId.current) {
+          setLibraryLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (view !== 'library') return;
+    const timer = window.setTimeout(() => {
+      void loadLibrary(libraryFilter, libraryQuery);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [view, libraryFilter, libraryQuery, loadLibrary]);
 
   const cancelSummaryTask = useCallback(() => {
     summaryRequestId.current += 1;
@@ -306,6 +439,7 @@ export default function App() {
         setFeedPapers((current) =>
           mergeUniquePapers(replace ? [] : current, page.papers),
         );
+        syncStates(page.papers);
         setFeedOffset(offset + FEED_PAGE_SIZE);
         setFeedHasMore(page.has_more);
       } catch (e: unknown) {
@@ -323,7 +457,7 @@ export default function App() {
         }
       }
     },
-    [],
+    [syncStates],
   );
 
   const feedKey = `${view}|${
@@ -430,6 +564,7 @@ export default function App() {
         const response = await searchPapers(q, limit);
         if (reqId !== searchRequestId.current) return;
         setPapers(response.papers);
+        syncStates(response.papers);
         setEffectiveQuery(response.query);
       } catch (e: unknown) {
         if (reqId !== searchRequestId.current) return;
@@ -439,7 +574,7 @@ export default function App() {
         if (reqId === searchRequestId.current) setSearchBusy(false);
       }
     },
-    [query, submittedQuery, searchBusy, cancelSummaryTask],
+    [query, submittedQuery, searchBusy, cancelSummaryTask, syncStates],
   );
 
   const open = useCallback(
@@ -450,8 +585,22 @@ export default function App() {
       setSummaryError(null);
       setSummaryStream('');
 
+      // Automatically record opened papers as read in the local library.
+      if (isTauri()) {
+        setPaperStates((current) => ({
+          ...current,
+          [paper.id]: {
+            is_saved: current[paper.id]?.is_saved ?? false,
+            is_read: true,
+          },
+        }));
+        void setPaperRead(paper, true).catch(() => {});
+      }
+
       const cacheKey = `${paper.id}::${activeModelKeyRef.current}`;
-      const cached = !forceRefresh ? summaryCacheRef.current.get(cacheKey) : undefined;
+      const cached = !forceRefresh
+        ? summaryCacheRef.current.get(cacheKey)
+        : undefined;
       if (cached) {
         setSummary(cached);
         setSummaryBusy(false);
@@ -459,11 +608,27 @@ export default function App() {
       }
 
       const requestId = ++summaryRequestId.current;
-      const taskId = nextRequestId('summary');
-      summaryTaskIdRef.current = taskId;
-
       setSummary(null);
       setSummaryBusy(true);
+
+      // Check persistent SQLite cache before calling the LLM.
+      if (!forceRefresh && isTauri()) {
+        try {
+          const persisted = await getCachedSummary(paper.id);
+          if (requestId !== summaryRequestId.current) return;
+          if (persisted) {
+            summaryCacheRef.current.set(cacheKey, persisted);
+            setSummary(persisted);
+            setSummaryBusy(false);
+            return;
+          }
+        } catch {
+          // Proceed to generate a fresh summary if cache lookup fails.
+        }
+      }
+
+      const taskId = nextRequestId('summary');
+      summaryTaskIdRef.current = taskId;
 
       try {
         const result = await summarizePaperStream(
@@ -493,6 +658,93 @@ export default function App() {
     [cancelSummaryTask],
   );
 
+  const handleToggleSave = useCallback(
+    async (paper: Paper) => {
+      if (!isTauri()) return;
+      try {
+        const nextSaved = await toggleSavePaper(paper);
+        setPaperStates((current) => ({
+          ...current,
+          [paper.id]: {
+            is_saved: nextSaved,
+            is_read: current[paper.id]?.is_read ?? false,
+          },
+        }));
+        if (view === 'library') {
+          void loadLibrary(libraryFilter, libraryQuery);
+        }
+      } catch {
+        // Ignore transient store errors.
+      }
+    },
+    [view, libraryFilter, libraryQuery, loadLibrary],
+  );
+
+  const handleToggleRead = useCallback(
+    async (paper: Paper) => {
+      if (!isTauri()) return;
+      const nextRead = !(paperStates[paper.id]?.is_read ?? false);
+      try {
+        await setPaperRead(paper, nextRead);
+        setPaperStates((current) => ({
+          ...current,
+          [paper.id]: {
+            is_saved: current[paper.id]?.is_saved ?? false,
+            is_read: nextRead,
+          },
+        }));
+        if (view === 'library') {
+          void loadLibrary(libraryFilter, libraryQuery);
+        }
+      } catch {
+        // Ignore transient store errors.
+      }
+    },
+    [paperStates, view, libraryFilter, libraryQuery, loadLibrary],
+  );
+
+  const handleLocalPdfChange = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+
+      setLocalPdfError(null);
+      if (file.size > MAX_LOCAL_PDF_BYTES) {
+        setLocalPdfError('本地 PDF 超过 32 MiB 上限，无法打开。');
+        return;
+      }
+
+      try {
+        const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        if (!looksLikePdfBytes(bytes)) {
+          setLocalPdfError('所选文件不是有效的 PDF 文件。');
+          return;
+        }
+
+        const title = file.name.replace(/\.pdf$/i, '') || '本地 PDF';
+        const paper: Paper = {
+          id: localPdfId(file.name, bytes),
+          title,
+          authors: [],
+          abstract_text: '',
+          categories: ['本地文件'],
+          published: new Date(file.lastModified || Date.now()).toISOString(),
+          pdf_url: '',
+          source: 'local',
+          venue: null,
+        };
+
+        setLocalPdf({ paper, buffer });
+        setReaderInitialTab('chat');
+      } catch (e: unknown) {
+        setLocalPdfError(ipcErrorMessage(e));
+      }
+    },
+    [],
+  );
+
   const copyDetailText = useCallback(
     async (kind: 'link' | 'bibtex', text: string) => {
       if (!text) return;
@@ -513,46 +765,79 @@ export default function App() {
     [],
   );
 
-  const renderCard = (paper: Paper) => (
-    <button
-      key={paper.id}
-      className={`mb-1.5 block w-full rounded-[10px] border px-3.5 py-3 text-left text-inherit transition-colors hover:bg-bg-hover ${
-        selected?.id === paper.id
-          ? 'border-accent bg-bg-hover'
-          : 'border-transparent'
-      }`}
-      onClick={() => void open(paper)}
-    >
-      <h3 className="mb-1 text-sm font-semibold leading-snug">{paper.title}</h3>
-      <p className="m-0 text-xs text-fg-dim">
-        {paper.authors.slice(0, 3).join(', ')}
-        {paper.authors.length > 3 && ' 等'}
-        {' · '}
-        <span title={paper.published.slice(0, 10)}>
-          {formatRelativeDate(paper.published)}
-        </span>
-        {' · '}
-        {paper.source}
-      </p>
-      <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-fg-dim">
-        {paper.abstract_text}
-      </p>
-      {paper.categories.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {paper.categories.slice(0, 3).map((category) => (
+  const renderCard = (paper: Paper) => {
+    const state = paperStates[paper.id];
+    const isRead = state?.is_read === true;
+    const isSaved = state?.is_saved === true;
+
+    return (
+      <button
+        key={paper.id}
+        className={`mb-1.5 block w-full rounded-[10px] border px-3.5 py-3 text-left text-inherit transition-colors hover:bg-bg-hover ${
+          selected?.id === paper.id
+            ? 'border-accent bg-bg-hover'
+            : 'border-transparent'
+        }`}
+        onClick={() => void open(paper)}
+      >
+        <div className="mb-1 flex items-start justify-between gap-2">
+          <h3
+            className={`m-0 text-sm font-semibold leading-snug ${
+              isRead ? 'text-fg-dim' : 'text-fg'
+            }`}
+          >
+            {paper.title}
+          </h3>
+          {isSaved && (
             <span
-              key={category}
-              className="rounded-full border border-border px-[7px] py-px text-[10.5px] text-fg-dim"
+              className="shrink-0 text-xs text-accent"
+              title="已收藏"
+              aria-label="已收藏"
             >
-              {category}
+              ★
             </span>
-          ))}
+          )}
         </div>
-      )}
-    </button>
+        <p className="m-0 text-xs text-fg-dim">
+          {paper.authors.slice(0, 3).join(', ')}
+          {paper.authors.length > 3 && ' 等'}
+          {' · '}
+          <span title={paper.published.slice(0, 10)}>
+            {formatRelativeDate(paper.published)}
+          </span>
+          {' · '}
+          {paper.source}
+          {isRead && ' · 已读'}
+        </p>
+        <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-fg-dim">
+          {paper.abstract_text}
+        </p>
+        {paper.categories.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {paper.categories.slice(0, 3).map((category) => (
+              <span
+                key={category}
+                className="rounded-full border border-border px-[7px] py-px text-[10.5px] text-fg-dim"
+              >
+                {category}
+              </span>
+            ))}
+          </div>
+        )}
+      </button>
+    );
+  };
+
+  const visibleFeedPapers = useMemo(
+    () =>
+      unreadOnly
+        ? feedPapers.filter((paper) => !paperStates[paper.id]?.is_read)
+        : feedPapers,
+    [unreadOnly, feedPapers, paperStates],
   );
 
-  const hasOverlay = settingsOpen || Boolean(readerOpen && selected);
+  const hasOverlay =
+    settingsOpen || Boolean(readerOpen && selected) || Boolean(localPdf);
 
   return (
     <div className="flex h-full flex-col">
@@ -618,6 +903,17 @@ export default function App() {
             >
               <span className="w-4 text-center opacity-80">⌕</span>
               搜索
+            </button>
+            <button
+              className={`flex w-full items-center gap-2 overflow-hidden rounded-lg border px-2.5 py-2 text-left text-[13px] transition-colors ${
+                view === 'library'
+                  ? 'border-accent bg-bg-hover font-medium text-fg'
+                  : 'border-transparent text-fg-dim hover:bg-bg-hover hover:text-fg'
+              }`}
+              onClick={() => setView('library')}
+            >
+              <span className="w-4 text-center opacity-80">★</span>
+              论文库
             </button>
           </nav>
 
@@ -699,7 +995,26 @@ export default function App() {
             )}
           </div>
 
-          <div className="mt-auto border-t border-border pt-2">
+          <div className="mt-auto space-y-1 border-t border-border pt-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              className="hidden"
+              onChange={(event) => void handleLocalPdfChange(event)}
+            />
+            <button
+              className="flex w-full items-center gap-2 overflow-hidden rounded-lg border border-transparent px-2.5 py-2 text-left text-[13px] text-fg-dim hover:bg-bg-hover hover:text-fg"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <span className="w-4 text-center opacity-80">⇪</span>
+              打开本地 PDF
+            </button>
+            {localPdfError && (
+              <p className="mx-2 my-0 text-[11px] text-danger">
+                {localPdfError}
+              </p>
+            )}
             <button
               className="flex w-full items-center gap-2 overflow-hidden rounded-lg border border-transparent px-2.5 py-2 text-left text-[13px] text-fg-dim hover:bg-bg-hover hover:text-fg"
               onClick={() => setSettingsOpen(true)}
@@ -733,6 +1048,31 @@ export default function App() {
                 {searchBusy ? '查询中' : '搜索'}
               </button>
             </div>
+          ) : view === 'library' ? (
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+              <div className="flex items-center gap-1.5">
+                {(['all', 'saved', 'read'] as LibraryFilter[]).map((tab) => (
+                  <button
+                    key={tab}
+                    className={`rounded-md border px-2.5 py-1 text-xs ${
+                      libraryFilter === tab
+                        ? 'border-accent bg-bg-hover font-medium text-fg'
+                        : 'border-border text-fg-dim hover:border-accent hover:text-accent'
+                    }`}
+                    onClick={() => setLibraryFilter(tab)}
+                  >
+                    {tab === 'all' ? '全部' : tab === 'saved' ? '收藏' : '已读'}
+                  </button>
+                ))}
+              </div>
+              <input
+                className="min-w-[180px] max-w-[320px] flex-1 rounded-md border border-border bg-bg-raised px-2.5 py-1.5 text-xs text-fg outline-none focus:border-accent"
+                value={libraryQuery}
+                onChange={(event) => setLibraryQuery(event.target.value)}
+                placeholder="全文检索本地论文库…"
+                spellCheck={false}
+              />
+            </header>
           ) : (
             <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
               <div>
@@ -747,13 +1087,26 @@ export default function App() {
                       }${feedUpdatedAt ? ` · 更新于 ${feedUpdatedAt}` : ''}`}
                 </p>
               </div>
-              <button
-                className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
-                onClick={() => void fetchFeedPage(activeInterests, 0, true)}
-                disabled={feedLoading || activeInterests.length === 0}
-              >
-                刷新
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  className={`rounded-md border px-2.5 py-1 text-xs ${
+                    unreadOnly
+                      ? 'border-accent text-accent'
+                      : 'border-border text-fg-dim hover:border-accent hover:text-accent'
+                  }`}
+                  onClick={() => setUnreadOnly((value) => !value)}
+                  aria-pressed={unreadOnly}
+                >
+                  仅看未读
+                </button>
+                <button
+                  className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+                  onClick={() => void fetchFeedPage(activeInterests, 0, true)}
+                  disabled={feedLoading || activeInterests.length === 0}
+                >
+                  刷新
+                </button>
+              </div>
             </header>
           )}
 
@@ -811,6 +1164,29 @@ export default function App() {
                       </button>
                     )}
                 </>
+              ) : view === 'library' ? (
+                <>
+                  {libraryError && (
+                    <div className="mx-2 mb-2 rounded-lg border border-danger px-3 py-2 text-[12.5px] text-danger">
+                      {libraryError}
+                    </div>
+                  )}
+                  {libraryLoading && libraryPapers.length === 0 && (
+                    <p className="px-4 py-6 text-[13px] text-fg-dim">
+                      正在加载论文库…
+                    </p>
+                  )}
+                  {!libraryLoading &&
+                    !libraryError &&
+                    libraryPapers.length === 0 && (
+                      <p className="px-4 py-6 text-[13px] text-fg-dim">
+                        {libraryQuery.trim()
+                          ? '本地论文库中没有匹配的论文。'
+                          : '还没有记录。点击论文阅读或收藏后会自动归档到这里。'}
+                      </p>
+                    )}
+                  {libraryPapers.map((entry) => renderCard(entry.paper))}
+                </>
               ) : (
                 <>
                   {feedError && (
@@ -831,11 +1207,13 @@ export default function App() {
                     </div>
                   )}
 
-                  {feedPapers.length === 0 && !feedLoading && !feedError && (
+                  {visibleFeedPapers.length === 0 && !feedLoading && !feedError && (
                     <p className="px-4 py-6 text-[13px] text-fg-dim">
                       {activeInterests.length === 0
                         ? '还没有兴趣。在左侧添加一个主题。'
-                        : '最近没有匹配的论文。'}
+                        : unreadOnly && feedPapers.length > 0
+                          ? '当前已加载的论文均已阅读，可点击下方加载更多。'
+                          : '最近没有匹配的论文。'}
                     </p>
                   )}
                   {feedPapers.length === 0 && feedLoading && (
@@ -844,7 +1222,7 @@ export default function App() {
                     </p>
                   )}
 
-                  {feedPapers.map(renderCard)}
+                  {visibleFeedPapers.map(renderCard)}
 
                   <div ref={feedSentinelRef} className="h-px" />
 
@@ -916,6 +1294,24 @@ export default function App() {
                       }}
                     >
                       审稿视角
+                    </button>
+                    <button
+                      className={`rounded-lg border px-3 py-2 text-xs ${
+                        paperStates[selected.id]?.is_saved
+                          ? 'border-accent text-accent'
+                          : 'border-border text-fg-dim hover:border-accent hover:text-accent'
+                      }`}
+                      onClick={() => void handleToggleSave(selected)}
+                    >
+                      {paperStates[selected.id]?.is_saved ? '已收藏 ★' : '收藏'}
+                    </button>
+                    <button
+                      className="rounded-lg border border-border px-3 py-2 text-xs text-fg-dim hover:border-accent hover:text-accent"
+                      onClick={() => void handleToggleRead(selected)}
+                    >
+                      {paperStates[selected.id]?.is_read
+                        ? '标记未读'
+                        : '标记已读'}
                     </button>
                     {paperPrimaryUrl(selected) && (
                       <button
@@ -1059,6 +1455,21 @@ export default function App() {
           summaryError={summaryError}
           onRetrySummary={() => void open(selected, true)}
           onClose={() => setReaderOpen(false)}
+        />
+      )}
+
+      {localPdf && (
+        <ReaderView
+          key={localPdf.paper.id}
+          paper={localPdf.paper}
+          initialTab={readerInitialTab}
+          initialPdfBuffer={localPdf.buffer}
+          summary={null}
+          summaryStream=""
+          summaryBusy={false}
+          summaryError={null}
+          onRetrySummary={() => {}}
+          onClose={() => setLocalPdf(null)}
         />
       )}
     </div>

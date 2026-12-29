@@ -17,6 +17,7 @@ quick-xml = { workspace = true }
 tokio = { workspace = true }
 futures-util = { workspace = true }
 chrono = { workspace = true }
+rusqlite = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

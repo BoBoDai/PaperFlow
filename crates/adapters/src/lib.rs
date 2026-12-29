@@ -26,4 +26,4 @@ pub use llm::{
 };
 pub use openalex::OpenAlexHttpClient;
 pub use search::PaperSearch;
-pub use storage::PaperStore;
+pub use storage::{PaperStore, SqlitePaperStore};

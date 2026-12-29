@@ -6,7 +6,7 @@
  * 在那之前：Rust 是唯一真相来源，这里只做镜像。
  */
 
-export type Source = 'arxiv' | 'semantic_scholar' | 'openalex';
+export type Source = 'arxiv' | 'semantic_scholar' | 'openalex' | 'local';
 
 /** 对应 `paperflow_core::Paper` */
 export interface Paper {
@@ -42,6 +42,24 @@ export interface FeedPage {
   papers: Paper[];
   has_more: boolean;
   source?: Source | null;
+}
+
+export type LibraryFilter = 'all' | 'saved' | 'read';
+
+/** 对应 `paperflow_core::PaperState` */
+export interface PaperState {
+  id: string;
+  is_saved: boolean;
+  is_read: boolean;
+}
+
+/** 对应 `paperflow_core::LibraryPaper` */
+export interface LibraryPaper {
+  paper: Paper;
+  is_saved: boolean;
+  is_read: boolean;
+  /** RFC3339 */
+  updated_at: string;
 }
 
 export type ProviderProfileId = 'deepseek' | 'openai' | 'minimax' | 'custom';

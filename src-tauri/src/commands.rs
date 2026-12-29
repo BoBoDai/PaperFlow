@@ -13,8 +13,8 @@ use paperflow_adapters::{
     provider_catalog,
 };
 use paperflow_core::{
-    FeedPage, Paper, QaRequest, QaResponse, ReviewRequest, ReviewResult, SearchResponse, Source,
-    Summary, TranslateRequest, Translation,
+    FeedPage, LibraryFilter, LibraryPaper, Paper, PaperState, QaRequest, QaResponse, ReviewContext,
+    ReviewRequest, ReviewResult, SearchResponse, Source, Summary, TranslateRequest, Translation,
 };
 use tauri::State;
 
@@ -110,16 +110,25 @@ pub async fn summarize_paper_stream(
     request_id: Option<String>,
 ) -> IpcResult<Summary> {
     let app = state.app.clone();
+    let store = state.store.clone();
     let channel = on_event.clone();
 
     run_cancellable(&state.tasks, request_id, async move {
-        app.summarize_stream(&paper, move |delta| {
-            if let Err(error) = channel.send(delta) {
-                tracing::debug!(%error, "summary stream channel closed");
-            }
-        })
-        .await
-        .map_err(to_ipc)
+        let paper_id = paper.id.clone();
+        let summary = app
+            .summarize_stream(&paper, move |delta| {
+                if let Err(error) = channel.send(delta) {
+                    tracing::debug!(%error, "summary stream channel closed");
+                }
+            })
+            .await
+            .map_err(to_ipc)?;
+
+        if let Err(error) = store.put_cached_summary(&paper_id, &summary) {
+            tracing::warn!(%error, paper_id, "failed to cache summary in SQLite");
+        }
+
+        Ok(summary)
     })
     .await
 }
@@ -193,10 +202,90 @@ pub async fn review_paper(
     request_id: Option<String>,
 ) -> IpcResult<ReviewResult> {
     let app = state.app.clone();
+    let store = state.store.clone();
     run_cancellable(&state.tasks, request_id, async move {
-        app.review_paper(request).await.map_err(to_ipc)
+        let review = app.review_paper(request).await.map_err(to_ipc)?;
+        if let Err(error) = store.put_cached_review(&review) {
+            tracing::warn!(%error, paper_id = %review.paper_id, "failed to cache review in SQLite");
+        }
+        Ok(review)
     })
     .await
+}
+
+/// Toggle bookmark/saved state for a paper in the local SQLite library.
+#[tauri::command]
+pub fn toggle_save_paper(state: State<'_, AppState>, paper: Paper) -> IpcResult<bool> {
+    state.store.toggle_saved(&paper).map_err(to_ipc)
+}
+
+/// Mark a paper as read or unread in the local SQLite library.
+#[tauri::command]
+pub fn set_paper_read(state: State<'_, AppState>, paper: Paper, read: bool) -> IpcResult<()> {
+    state.store.set_read(&paper, read).map_err(to_ipc)
+}
+
+/// Look up persisted saved/read flags for a list of paper IDs.
+#[tauri::command]
+pub fn get_paper_states(state: State<'_, AppState>, ids: Vec<String>) -> IpcResult<Vec<PaperState>> {
+    state.store.get_states(&ids).map_err(to_ipc)
+}
+
+/// Browse or FTS5-search the local paper library.
+#[tauri::command]
+pub fn list_library(
+    state: State<'_, AppState>,
+    filter: LibraryFilter,
+    query: Option<String>,
+    limit: Option<usize>,
+) -> IpcResult<Vec<LibraryPaper>> {
+    state
+        .store
+        .list_library(filter, query.as_deref(), limit.unwrap_or(100))
+        .map_err(to_ipc)
+}
+
+/// Return a cached summary for the active model and current prompt version.
+#[tauri::command]
+pub fn get_cached_summary(
+    state: State<'_, AppState>,
+    paper_id: String,
+) -> IpcResult<Option<Summary>> {
+    let model = state
+        .settings
+        .shared()
+        .read()
+        .map(|config| config.model.clone())
+        .unwrap_or_default();
+    if model.trim().is_empty() {
+        return Ok(None);
+    }
+    state
+        .store
+        .get_cached_summary(&paper_id, &model, Summary::PROMPT_VERSION)
+        .map_err(to_ipc)
+}
+
+/// Return a cached complete review for the active model, context, and prompt version.
+#[tauri::command]
+pub fn get_cached_review(
+    state: State<'_, AppState>,
+    paper_id: String,
+    context: ReviewContext,
+) -> IpcResult<Option<ReviewResult>> {
+    let model = state
+        .settings
+        .shared()
+        .read()
+        .map(|config| config.model.clone())
+        .unwrap_or_default();
+    if model.trim().is_empty() {
+        return Ok(None);
+    }
+    state
+        .store
+        .get_cached_review(&paper_id, context, &model, ReviewResult::PROMPT_VERSION)
+        .map_err(to_ipc)
 }
 
 /// Download a PDF and return raw bytes (`ArrayBuffer` in the frontend).

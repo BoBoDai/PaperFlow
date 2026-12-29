@@ -102,8 +102,8 @@ crates/core/  ←  crates/adapters/
 
 ## 当前状态
 
-- 已实现：真实 arXiv / OpenAlex 客户端、多服务商 LLM、兴趣流、PDF 阅读器与流式问答。
-- 未实现：`PaperStore` 的 SQLite 实现、后台定时调度 / 通知、ts-rs 类型生成、三平台 WebView 逐一验证。
+- 已实现：真实 arXiv / OpenAlex 客户端、多服务商 LLM、兴趣流、SQLite 论文库与摘要/审稿缓存、内置与本地 PDF 阅读器（含目录大纲、`Cmd+F` 内搜、流式问答/翻译/审稿）。
+- 未实现：后台定时调度 / 通知、ts-rs 类型生成、三平台 WebView 逐一验证。
 - 刻意不做：全文 RAG / embedding（当前是字符预算截断）、扫描版 PDF OCR、聊天持久化。
 
 ## 提交规则和代码规范

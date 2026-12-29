@@ -19,6 +19,7 @@ import PdfPane from './PdfPane';
 interface ReaderViewProps {
   paper: Paper;
   initialTab?: AiPanelTab;
+  initialPdfBuffer?: ArrayBuffer | null;
   summary: Summary | null;
   summaryStream: string;
   summaryBusy: boolean;
@@ -28,6 +29,19 @@ interface ReaderViewProps {
 }
 
 type LoadStatus = 'loading' | 'ready' | 'error';
+
+interface OutlineEntry {
+  id: string;
+  title: string;
+  dest: string | unknown[] | null;
+  depth: number;
+}
+
+interface RawOutlineNode {
+  title?: string;
+  dest?: string | unknown[] | null;
+  items?: RawOutlineNode[];
+}
 
 const AI_MIN_WIDTH = 300;
 const AI_DEFAULT_WIDTH = 380;
@@ -57,9 +71,35 @@ function persistAiWidth(width: number): void {
   }
 }
 
+function flattenOutline(
+  nodes: RawOutlineNode[] | null | undefined,
+  depth = 0,
+  prefix = 'o',
+): OutlineEntry[] {
+  if (!nodes || nodes.length === 0) return [];
+  const entries: OutlineEntry[] = [];
+  nodes.forEach((node, index) => {
+    const id = `${prefix}-${index}`;
+    const title = (node.title ?? '').trim();
+    if (title) {
+      entries.push({
+        id,
+        title,
+        dest: node.dest ?? null,
+        depth,
+      });
+    }
+    if (node.items && node.items.length > 0) {
+      entries.push(...flattenOutline(node.items, depth + 1, id));
+    }
+  });
+  return entries;
+}
+
 export default function ReaderView({
   paper,
   initialTab = 'chat',
+  initialPdfBuffer = null,
   summary,
   summaryStream,
   summaryBusy,
@@ -75,6 +115,8 @@ export default function ReaderView({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectionText, setSelectionText] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
+  const [outline, setOutline] = useState<OutlineEntry[]>([]);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const [aiWidth, setAiWidth] = useState(loadAiWidth);
   const aiWidthRef = useRef(aiWidth);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -95,25 +137,33 @@ export default function ReaderView({
     setPage(1);
     setScale(1);
     setSelectionText('');
+    setOutline([]);
+    setOutlineOpen(false);
     pageTextCache.current.clear();
     fullTextRef.current = null;
     fullTextPromiseRef.current = null;
 
     void (async () => {
       try {
-        if (!paper.pdf_url) {
-          throw new Error('这篇论文没有可用的 PDF 链接');
+        let data: Uint8Array;
+
+        if (initialPdfBuffer) {
+          data = new Uint8Array(initialPdfBuffer.slice(0));
+        } else {
+          if (!paper.pdf_url) {
+            throw new Error('这篇论文没有可用的 PDF 链接');
+          }
+
+          const raw = (await downloadPdf(paper.pdf_url)) as
+            | ArrayBuffer
+            | number[];
+          if (cancelled) return;
+
+          data =
+            raw instanceof ArrayBuffer
+              ? new Uint8Array(raw.slice(0))
+              : Uint8Array.from(raw);
         }
-
-        const raw = (await downloadPdf(paper.pdf_url)) as
-          | ArrayBuffer
-          | number[];
-        if (cancelled) return;
-
-        const data =
-          raw instanceof ArrayBuffer
-            ? new Uint8Array(raw.slice(0))
-            : Uint8Array.from(raw);
 
         loadingTask = pdfjs.getDocument({
           data,
@@ -129,6 +179,18 @@ export default function ReaderView({
         setDoc(loaded);
         setNumPages(loaded.numPages);
         setStatus('ready');
+
+        loaded
+          .getOutline()
+          .then((rawOutline) => {
+            if (cancelled) return;
+            setOutline(
+              flattenOutline(rawOutline as RawOutlineNode[] | null),
+            );
+          })
+          .catch(() => {
+            // Outline is optional; ignore malformed outline trees.
+          });
       } catch (error: unknown) {
         if (cancelled) return;
         setStatus('error');
@@ -140,7 +202,7 @@ export default function ReaderView({
       cancelled = true;
       void loadingTask?.destroy();
     };
-  }, [paper.id, paper.pdf_url, reloadToken]);
+  }, [paper.id, paper.pdf_url, initialPdfBuffer, reloadToken]);
 
   const clearSelection = useCallback(() => {
     setSelectionText('');
@@ -199,6 +261,37 @@ export default function ReaderView({
       return fullTextPromiseRef.current;
     },
     [doc],
+  );
+
+  const jumpToOutline = useCallback(
+    async (entry: OutlineEntry) => {
+      if (!doc || !entry.dest) return;
+      try {
+        const dest =
+          typeof entry.dest === 'string'
+            ? await doc.getDestination(entry.dest)
+            : entry.dest;
+        if (!Array.isArray(dest) || dest.length === 0) return;
+
+        const target = dest[0];
+        let targetPage: number | null = null;
+        if (typeof target === 'number') {
+          targetPage = target + 1;
+        } else if (target && typeof target === 'object') {
+          const index = await doc.getPageIndex(
+            target as Parameters<PDFDocumentProxy['getPageIndex']>[0],
+          );
+          targetPage = index + 1;
+        }
+
+        if (targetPage && targetPage >= 1 && targetPage <= numPages) {
+          setPage(targetPage);
+        }
+      } catch {
+        // Ignore broken PDF outline destinations.
+      }
+    },
+    [doc, numPages],
   );
 
   useEffect(() => {
@@ -264,6 +357,8 @@ export default function ReaderView({
     persistAiWidth(applyWidth(aiWidthRef.current + delta));
   };
 
+  const hasPdfSource = Boolean(initialPdfBuffer || paper.pdf_url);
+
   return (
     <div
       className="fixed inset-0 z-20 flex flex-col bg-bg"
@@ -272,9 +367,26 @@ export default function ReaderView({
       aria-label="论文阅读器"
     >
       <header className="flex items-center gap-3 border-b border-border bg-bg-raised px-4 py-2.5">
+        {outline.length > 0 && (
+          <button
+            className={`rounded-md border px-2.5 py-1 text-xs ${
+              outlineOpen
+                ? 'border-accent text-accent'
+                : 'border-border text-fg-dim hover:border-accent hover:text-accent'
+            }`}
+            onClick={() => setOutlineOpen((open) => !open)}
+          >
+            目录
+          </button>
+        )}
         <span className="min-w-0 flex-1 truncate font-semibold">
           {paper.title}
         </span>
+        {initialPdfBuffer && (
+          <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-fg-dim">
+            本地 PDF
+          </span>
+        )}
         {status === 'ready' && (
           <span className="text-xs text-fg-dim">
             第 {page} / {numPages} 页
@@ -290,20 +402,39 @@ export default function ReaderView({
       </header>
 
       <div className="flex min-h-0 flex-1">
+        {outlineOpen && outline.length > 0 && (
+          <aside className="flex w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-bg-raised p-2">
+            <div className="px-2 pb-1.5 pt-1 text-[11px] font-medium uppercase tracking-[0.6px] text-fg-dim">
+              目录
+            </div>
+            {outline.map((entry) => (
+              <button
+                key={entry.id}
+                className="truncate rounded-md px-2 py-1.5 text-left text-xs text-fg-dim hover:bg-bg-hover hover:text-fg"
+                style={{ paddingLeft: `${8 + Math.min(entry.depth, 4) * 12}px` }}
+                onClick={() => void jumpToOutline(entry)}
+                title={entry.title}
+              >
+                {entry.title}
+              </button>
+            ))}
+          </aside>
+        )}
+
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           {status === 'loading' && (
             <p className="px-4 py-6 text-[13px] text-fg-dim">
-              正在下载并解析 PDF…
+              {initialPdfBuffer ? '正在解析本地 PDF…' : '正在下载并解析 PDF…'}
             </p>
           )}
           {status === 'error' && (
             <div className="m-5 rounded-lg border border-border bg-bg-raised px-4 py-3.5 text-[13px] text-fg-dim">
-              <p className={paper.pdf_url ? 'text-danger' : 'text-fg-dim'}>
-                {paper.pdf_url
+              <p className={hasPdfSource ? 'text-danger' : 'text-fg-dim'}>
+                {hasPdfSource
                   ? loadError
                   : '该论文暂无可用的 PDF 链接，可在右侧查看摘要或进行基于摘要的审稿。'}
               </p>
-              {paper.pdf_url && (
+              {hasPdfSource && !initialPdfBuffer && (
                 <button
                   className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
                   onClick={() => setReloadToken((token) => token + 1)}
@@ -323,6 +454,7 @@ export default function ReaderView({
               onScaleChange={setScale}
               onSelectionChange={setSelectionText}
               onPageText={handlePageText}
+              getPageText={getPageText}
             />
           )}
         </section>
@@ -332,7 +464,10 @@ export default function ReaderView({
           aria-orientation="vertical"
           aria-label="调整 AI 面板宽度（双击恢复默认）"
           aria-valuemin={AI_MIN_WIDTH}
-          aria-valuemax={Math.max(AI_MIN_WIDTH, window.innerWidth - AI_MIN_PDF_WIDTH)}
+          aria-valuemax={Math.max(
+            AI_MIN_WIDTH,
+            window.innerWidth - AI_MIN_PDF_WIDTH,
+          )}
           aria-valuenow={Math.round(aiWidth)}
           tabIndex={0}
           className="group relative z-10 w-1.5 shrink-0 cursor-col-resize focus-visible:outline-none"
