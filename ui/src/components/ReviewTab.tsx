@@ -7,6 +7,8 @@ import {
   reviewPaper,
 } from '../api/ipc';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { useI18n } from '../hooks/useI18n';
+import type { Messages } from '../lib/i18n';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type {
   Paper,
@@ -14,7 +16,6 @@ import type {
   PersonaOutcome,
   PersonaReview,
   ReviewResult,
-  ReviewVerdict,
   Stance,
 } from '../types';
 
@@ -32,39 +33,11 @@ interface ReviewTabProps {
 
 const PERSONAS: PersonaId[] = ['rigor', 'repro', 'insight'];
 
-const PERSONA_META: Record<
-  PersonaId,
-  { label: string; subtitle: string }
-> = {
-  rigor: { label: '严谨性', subtitle: '方法、消融与证据匹配' },
-  repro: { label: '可复现性', subtitle: '数据、代码与实验细节' },
-  insight: { label: '洞察力', subtitle: '创新性、差异化与价值' },
-};
-
-const STANCE_LABEL: Record<Stance, string> = {
-  support: '支持',
-  borderline: '中立',
-  oppose: '反对',
-};
-
 const STANCE_STYLE: Record<Stance, string> = {
   support: 'border-ok/50 text-ok',
   borderline: 'border-accent/50 text-accent',
   oppose: 'border-danger/50 text-danger',
 };
-
-function verdictLabel(verdict: ReviewVerdict): string {
-  switch (verdict.kind) {
-    case 'consensus':
-      return `共识 · ${STANCE_LABEL[verdict.stance]}`;
-    case 'majority':
-      return `多数 · ${STANCE_LABEL[verdict.stance]}`;
-    case 'split':
-      return '存在分歧';
-    case 'incomplete':
-      return '评审不完整';
-  }
-}
 
 function findOutcome(
   review: ReviewResult | null,
@@ -79,47 +52,51 @@ function findOutcome(
   );
 }
 
-function formatReviewMarkdown(paper: Paper, review: ReviewResult): string {
+function formatReviewMarkdown(
+  paper: Paper,
+  review: ReviewResult,
+  t: Messages,
+): string {
   const lines: string[] = [
-    `# 审稿报告：${paper.title}`,
+    t.reviewReportTitle(paper.title),
     '',
-    `- **结论**：${verdictLabel(review.verdict)}`,
-    `- **审稿范围**：${review.context === 'full_text' ? '全文审稿' : '仅摘要预审（置信度 ≤ 70）'}`,
-    `- **模型**：${review.model || '—'}`,
+    `- **${t.reviewReportVerdict}**: ${t.verdictLabel(review.verdict)}`,
+    `- **${t.reviewReportScope}**: ${review.context === 'full_text' ? t.reviewScopeFull : t.reviewScopeAbstract}`,
+    `- **${t.reviewReportModel}**: ${review.model || '—'}`,
     '',
   ];
 
   for (const persona of PERSONAS) {
-    const meta = PERSONA_META[persona];
+    const meta = t.personaMeta(persona);
     const outcome = findOutcome(review, persona);
-    lines.push(`## ${meta.label}（${meta.subtitle}）`);
+    lines.push(`## ${meta.label} (${meta.subtitle})`);
 
     if (!outcome) {
-      lines.push('- 无结果', '');
+      lines.push(`- ${t.reviewReportNoResult}`, '');
       continue;
     }
 
     if (outcome.status === 'failed') {
-      lines.push(`- 失败：${outcome.message}`, '');
+      lines.push(`- ${t.reviewReportFailed(outcome.message)}`, '');
       continue;
     }
 
     const item: PersonaReview = outcome.review;
     lines.push(
-      `- **立场**：${STANCE_LABEL[item.stance]}（置信度 ${item.confidence}%）`,
-      `- **总评**：${item.summary}`,
-      `- **最脆弱主张**：${item.riskiest_claim}`,
-      `- **何种证据会改变判断**：${item.would_change_mind}`,
+      t.reviewReportStanceLine(t.stanceLabel(item.stance), item.confidence),
+      `- **${t.reviewReportSummary}**: ${item.summary}`,
+      `- **${t.riskiestClaim}**: ${item.riskiest_claim}`,
+      `- **${t.wouldChangeMindLabel}**${item.would_change_mind}`,
     );
 
     if (item.concerns.length > 0) {
-      lines.push('- **核心疑虑**：');
+      lines.push(`- **${t.concernsHeading}**:`);
       for (const concern of item.concerns) {
         lines.push(`  - ${concern}`);
       }
     }
     if (item.strengths.length > 0) {
-      lines.push('- **主要优点**：');
+      lines.push(`- **${t.strengthsHeading}**:`);
       for (const strength of item.strengths) {
         lines.push(`  - ${strength}`);
       }
@@ -139,6 +116,7 @@ export default function ReviewTab({
   getFullText,
   onFollowUp,
 }: ReviewTabProps) {
+  const { t } = useI18n();
   const [review, setReview] = useState<ReviewResult | null>(null);
   const [cacheChecked, setCacheChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -189,9 +167,7 @@ export default function ReviewTab({
           setExtracting(null);
 
           if (!text.trim()) {
-            throw new Error(
-              'PDF 中未提取到可用文本（可能是扫描版），请改用「仅摘要预审」。',
-            );
+            throw new Error(t.reviewNoPdfTextError);
           }
           context = text;
         }
@@ -288,7 +264,7 @@ export default function ReviewTab({
 
   const copyMarkdown = () => {
     if (!review) return;
-    void copyWithFeedback('markdown', formatReviewMarkdown(paper, review));
+    void copyWithFeedback('markdown', formatReviewMarkdown(paper, review, t));
   };
 
   return (
@@ -302,18 +278,16 @@ export default function ReviewTab({
           {review ? (
             <>
               <span className="rounded-full border border-border px-2 py-0.5 font-medium text-fg">
-                {verdictLabel(review.verdict)}
+                {t.verdictLabel(review.verdict)}
               </span>
               <span className="text-fg-dim">
                 {review.context === 'full_text'
-                  ? '全文审稿'
-                  : '仅摘要预审 · 置信度 ≤ 70'}
+                  ? t.reviewScopeFull
+                  : t.reviewScopeAbstract}
               </span>
             </>
           ) : (
-            <span className="text-fg-dim">
-              从严谨性 / 可复现性 / 洞察力挑刺并核对原文
-            </span>
+            <span className="text-fg-dim">{t.reviewIntroTagline}</span>
           )}
         </div>
 
@@ -323,7 +297,7 @@ export default function ReviewTab({
               className="rounded-md border border-danger px-2.5 py-1 text-xs text-danger hover:bg-[rgba(255,122,122,0.12)]"
               onClick={cancelActive}
             >
-              停止
+              {t.stop}
             </button>
           ) : (
             <>
@@ -333,10 +307,10 @@ export default function ReviewTab({
                   onClick={() => void runReview('full_text')}
                 >
                   {review?.context === 'full_text'
-                    ? '重新全文审稿'
+                    ? t.rerunFullReview
                     : review
-                      ? '升级为全文重审'
-                      : '开始全文审稿'}
+                      ? t.upgradeFullReview
+                      : t.startFullReview}
                 </button>
               )}
               {(!pdfReady || review?.context === 'abstract') && (
@@ -344,7 +318,7 @@ export default function ReviewTab({
                   className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
                   onClick={() => void runReview('abstract')}
                 >
-                  {review ? '重审摘要' : '仅凭摘要预审'}
+                  {review ? t.rerunAbstractReview : t.abstractOnlyReview}
                 </button>
               )}
               {review && (
@@ -352,7 +326,7 @@ export default function ReviewTab({
                   className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
                   onClick={() => void copyMarkdown()}
                 >
-                  {copied ? '已复制' : '复制报告'}
+                  {copied ? t.copied : t.copyReport}
                 </button>
               )}
             </>
@@ -364,8 +338,8 @@ export default function ReviewTab({
         {busy && (
           <div className="rounded-lg border border-border bg-bg px-3.5 py-3 text-xs text-fg-dim">
             {extracting
-              ? `正在提取全文… ${extracting.done}/${extracting.total} 页`
-              : '正在从严谨性、可复现性、洞察力三个视角并行审稿…'}
+              ? t.extractingFullText(extracting.done, extracting.total)
+              : t.reviewRunningParallel}
           </div>
         )}
 
@@ -378,16 +352,16 @@ export default function ReviewTab({
         {!busy && !review && !error && (
           <div className="rounded-lg border border-dashed border-border px-3.5 py-4 text-xs leading-relaxed text-fg-dim">
             {pdfReady
-              ? 'PDF 已就绪，点击右上角「开始全文审稿」即可并排对照原文检查最脆弱主张、方法漏洞与复现风险。'
+              ? t.reviewEmptyPdfReady
               : paper.pdf_url && !pdfFailed
-                ? 'PDF 正在加载，完成后可一键全文审稿；也可以先点击「仅凭摘要预审」。'
-                : '当前无可用 PDF，可点击「仅凭摘要预审」快速评估摘要层面的风险与疑点。'}
+                ? t.reviewEmptyPdfLoading
+                : t.reviewEmptyNoPdf}
           </div>
         )}
 
         {review &&
           PERSONAS.map((persona) => {
-            const meta = PERSONA_META[persona];
+            const meta = t.personaMeta(persona);
             const outcome = findOutcome(review, persona);
 
             return (
@@ -406,13 +380,13 @@ export default function ReviewTab({
                     <span
                       className={`rounded-full border px-2 py-0.5 text-[11px] ${STANCE_STYLE[outcome.review.stance]}`}
                     >
-                      {STANCE_LABEL[outcome.review.stance]} ·{' '}
+                      {t.stanceLabel(outcome.review.stance)} ·{' '}
                       {outcome.review.confidence}%
                     </span>
                   )}
                   {outcome?.status === 'failed' && (
                     <span className="rounded-full border border-danger/50 px-2 py-0.5 text-[11px] text-danger">
-                      失败
+                      {t.failedBadge}
                     </span>
                   )}
                 </div>
@@ -430,18 +404,20 @@ export default function ReviewTab({
                     <div className="rounded-lg border border-accent/35 bg-bg-raised px-2.5 py-2">
                       <div className="mb-1 flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-accent">
-                          最脆弱主张
+                          {t.riskiestClaim}
                         </span>
                         {pdfReady && (
                           <button
                             className="rounded border border-border px-1.5 py-0.5 text-[10.5px] text-fg-dim hover:border-accent hover:text-accent"
                             onClick={() =>
                               onFollowUp(
-                                `请结合全文核实这一审稿质疑，并指出原文证据是否充分：「${outcome.review.riskiest_claim}」`,
+                                t.verifyClaimPrompt(
+                                  outcome.review.riskiest_claim,
+                                ),
                               )
                             }
                           >
-                            去问答核实
+                            {t.verifyInQa}
                           </button>
                         )}
                       </div>
@@ -453,7 +429,7 @@ export default function ReviewTab({
                     {outcome.review.concerns.length > 0 && (
                       <div>
                         <div className="mb-1 text-[11px] font-medium text-fg-dim">
-                          核心疑虑
+                          {t.concernsHeading}
                         </div>
                         <ul className="m-0 space-y-1 pl-4 text-fg">
                           {outcome.review.concerns.map((concern, index) => (
@@ -466,7 +442,7 @@ export default function ReviewTab({
                     {outcome.review.strengths.length > 0 && (
                       <div>
                         <div className="mb-1 text-[11px] font-medium text-fg-dim">
-                          主要优点
+                          {t.strengthsHeading}
                         </div>
                         <ul className="m-0 space-y-1 pl-4 text-fg-dim">
                           {outcome.review.strengths.map((strength, index) => (
@@ -478,7 +454,7 @@ export default function ReviewTab({
 
                     <div className="text-[11.5px] text-fg-dim">
                       <span className="font-medium text-fg">
-                        何种证据会改变判断：
+                        {t.wouldChangeMindLabel}
                       </span>
                       {outcome.review.would_change_mind}
                     </div>
@@ -490,7 +466,7 @@ export default function ReviewTab({
 
         {review && review.model && (
           <p className="m-0 text-[11px] text-fg-dim">
-            模型 {review.model} · prompt {review.prompt_version}
+            {t.summaryMeta(review.model, review.prompt_version)}
           </p>
         )}
       </div>

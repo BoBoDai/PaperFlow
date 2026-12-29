@@ -15,6 +15,7 @@ import {
   setAcademicDirect,
   testLlmConnection,
 } from '../api/ipc';
+import { useI18n } from '../hooks/useI18n';
 import { formatLlmError, ipcErrorMessage } from '../lib/ipcError';
 import { reorderList } from '../lib/list';
 import type {
@@ -88,22 +89,12 @@ function isCliProvider(provider: ProviderProfileId): boolean {
   );
 }
 
-function thinkingModeLabel(mode: ThinkingMode): string {
-  switch (mode) {
-    case 'disabled':
-      return '禁用';
-    case 'adaptive':
-      return '自适应';
-    default:
-      return '默认（不发送）';
-  }
-}
-
 export default function SettingsPanel({
   open,
   onClose,
   onSaved,
 }: SettingsPanelProps) {
+  const { t } = useI18n();
   const [settings, setSettings] = useState<LlmSettingsView | null>(null);
   const [catalog, setCatalog] = useState<ProviderProfileInfo[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -428,7 +419,7 @@ export default function SettingsPanel({
 
     const provider: LlmProviderView = {
       id: newProviderId(),
-      name: '新服务商',
+      name: t.newProviderName,
       base_url: '',
       model: '',
       provider: 'custom',
@@ -611,7 +602,7 @@ export default function SettingsPanel({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="设置"
+      aria-label={t.settings}
     >
       <div
         className="flex h-[min(640px,100%)] w-[min(900px,100%)] flex-col overflow-hidden rounded-[14px] border border-border bg-bg-raised shadow-[0_24px_80px_rgba(0,0,0,0.45)]"
@@ -619,15 +610,13 @@ export default function SettingsPanel({
       >
         <header className="flex items-start justify-between border-b border-border px-[22px] pb-3.5 pt-[18px]">
           <div>
-            <h2 className="m-0 text-[17px]">设置</h2>
-            <p className="mt-1 text-xs text-fg-dim">
-              模型服务、网络与检索源配置。
-            </p>
+            <h2 className="m-0 text-[17px]">{t.settings}</h2>
+            <p className="mt-1 text-xs text-fg-dim">{t.settingsSubtitle}</p>
           </div>
           <button
             className="rounded-md px-2 py-1 text-base text-fg-dim hover:bg-bg-hover hover:text-fg"
             onClick={onClose}
-            aria-label="关闭"
+            aria-label={t.close}
           >
             ✕
           </button>
@@ -636,10 +625,10 @@ export default function SettingsPanel({
         <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr]">
           <aside className="flex flex-col gap-1 overflow-y-auto border-r border-border p-3">
             <div className="flex items-center justify-between px-2 pb-2 pt-1 text-[11px] uppercase tracking-[0.6px] text-fg-dim">
-              <span>模型服务</span>
+              <span>{t.modelServices}</span>
               {(settings?.providers.length ?? 0) > 1 && (
                 <span className="text-[10px] normal-case tracking-normal opacity-75">
-                  可拖拽排序
+                  {t.dragToReorder}
                 </span>
               )}
             </div>
@@ -684,7 +673,7 @@ export default function SettingsPanel({
                         <span
                           className="flex-none select-none text-[11px] leading-none text-fg-dim/45 group-hover:text-fg-dim"
                           aria-hidden="true"
-                          title="按住拖拽调整顺序"
+                          title={t.dragHandleTitle}
                         >
                           ⋮⋮
                         </span>
@@ -694,13 +683,13 @@ export default function SettingsPanel({
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate text-[13px] font-medium">
-                          {provider.name || '未命名服务商'}
+                          {provider.name || t.unnamedProvider}
                         </span>
                         <span className="truncate text-[11px] text-fg-dim">
                           {provider.model ||
                             (isCliProvider(provider.provider)
-                              ? 'CLI 默认模型'
-                              : '未设置模型')}
+                              ? t.cliDefaultModel
+                              : t.modelUnset)}
                         </span>
                       </span>
                       <span
@@ -711,14 +700,14 @@ export default function SettingsPanel({
                         }`}
                       >
                         {isCliProvider(provider.provider)
-                          ? '本地 CLI'
+                          ? t.localCliBadge
                           : provider.has_api_key
-                            ? '已配置'
-                            : '未配置'}
+                            ? t.configuredBadge
+                            : t.unconfiguredBadge}
                       </span>
                       {provider.id === settings.active_id && (
                         <span className="flex-none rounded-full bg-[rgba(110,168,254,0.16)] px-1.5 py-px text-[10px] text-accent">
-                          当前
+                          {t.activeBadge}
                         </span>
                       )}
                     </button>
@@ -737,12 +726,12 @@ export default function SettingsPanel({
                 setPage('providers');
               }}
             >
-              ＋ 新增服务商
+              {t.addProvider}
             </button>
 
             <div className="mt-2 border-t border-border pt-3">
               <div className="px-2 pb-2 text-[11px] uppercase tracking-[0.6px] text-fg-dim">
-                其他
+                {t.otherSection}
               </div>
               <button
                 className={`flex w-full items-center gap-2.5 rounded-[9px] border px-2.5 py-2.5 text-left text-inherit transition-colors ${
@@ -753,12 +742,14 @@ export default function SettingsPanel({
                 onClick={() => setPage('network')}
               >
                 <span className="grid h-[30px] w-[30px] flex-none place-items-center rounded-lg border border-border bg-bg text-xs text-accent">
-                  网
+                  🌐
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[13px] font-medium">网络</span>
+                  <span className="text-[13px] font-medium">{t.networkTitle}</span>
                   <span className="truncate text-[11px] text-fg-dim">
-                    {settings?.academic_direct ? '学术源直连' : '跟随系统代理'}
+                    {settings?.academic_direct
+                      ? t.academicDirectLabel
+                      : t.systemProxyLabel}
                   </span>
                 </span>
               </button>
@@ -769,18 +760,20 @@ export default function SettingsPanel({
             {page === 'network' ? (
               <div className="flex flex-col gap-4">
                 <SettingsCard
-                  title="学术检索源"
-                  description="控制 arXiv 与 OpenAlex 请求是否绕过系统代理。"
+                  title={t.academicSourceCardTitle}
+                  description={t.academicSourceCardDesc}
                 >
                   <label className="flex items-start justify-between gap-4">
                     <span className="min-w-0">
-                      <span className="block text-[13px]">学术源直连</span>
+                      <span className="block text-[13px]">
+                        {t.academicDirectLabel}
+                      </span>
                       <span className="mt-0.5 block text-[11px] leading-relaxed text-fg-dim">
-                        arXiv / OpenAlex 绕过系统代理直连；模型请求与 PDF 下载仍走代理。
+                        {t.academicDirectOptionDesc}
                       </span>
                     </span>
                     <select
-                      className={`${selectClass} w-[130px] flex-none`}
+                      className={`${selectClass} w-[150px] flex-none`}
                       value={settings?.academic_direct ? 'direct' : 'system'}
                       onChange={(event) =>
                         void updateAcademicDirect(
@@ -789,8 +782,8 @@ export default function SettingsPanel({
                       }
                       disabled={!settings || networkBusy}
                     >
-                      <option value="system">跟随系统代理</option>
-                      <option value="direct">直连</option>
+                      <option value="system">{t.systemProxyLabel}</option>
+                      <option value="direct">{t.directOption}</option>
                     </select>
                   </label>
                   {networkError && (
@@ -799,19 +792,20 @@ export default function SettingsPanel({
                 </SettingsCard>
 
                 <SettingsCard
-                  title="什么时候需要直连"
-                  description="仅影响学术检索源，不改变模型与 PDF 下载的网络路径。"
+                  title={t.whenDirectTitle}
+                  description={t.whenDirectDesc}
                 >
                   <p className="m-0 text-[12px] leading-relaxed text-fg-dim">
-                    代理出口被 arXiv 或 OpenAlex 限流（HTTP 429）时可切换为直连；修改立即生效并写入
-                    settings.json。若你的网络必须依赖代理才能访问学术源，请保持「跟随系统代理」。
+                    {t.whenDirectBody}
                   </p>
                 </SettingsCard>
               </div>
             ) : (
               <div className="flex flex-col gap-3">
                 {!settings && !error && (
-                  <p className="px-4 py-6 text-[13px] text-fg-dim">加载中…</p>
+                  <p className="px-4 py-6 text-[13px] text-fg-dim">
+                    {t.loading}
+                  </p>
                 )}
                 {error && (
                   <div className="rounded-lg border border-danger px-3.5 py-2.5 text-[13px] text-danger">
@@ -821,7 +815,7 @@ export default function SettingsPanel({
 
                 {settings && !selected && (
                   <p className="px-4 py-6 text-[13px] text-fg-dim">
-                    选择或新增一个服务商。
+                    {t.selectOrAddProvider}
                   </p>
                 )}
 
@@ -837,18 +831,18 @@ export default function SettingsPanel({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-sm font-semibold">
-                            {selected.name || '未命名服务商'}
+                            {selected.name || t.unnamedProvider}
                           </span>
                           {selected.id === settings.active_id && (
                             <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-white">
-                              ✓ 当前使用中
+                              {t.activeNowPill}
                             </span>
                           )}
                         </div>
                         <p className="m-0 mt-0.5 text-[11.5px] text-fg-dim">
                           {selected.id === settings.active_id
-                            ? '摘要、问答、翻译与审稿均将使用此服务。'
-                            : '点击右侧按钮切换为此服务，保存后生效。'}
+                            ? t.activeProviderDesc
+                            : t.inactiveProviderDesc}
                         </p>
                       </div>
                       {selected.id !== settings.active_id && (
@@ -857,17 +851,19 @@ export default function SettingsPanel({
                           className="shrink-0 rounded-lg border border-accent bg-accent px-4 py-2 text-[13px] font-semibold text-white shadow-[0_2px_10px_rgba(110,168,254,0.35)] transition-opacity hover:opacity-90"
                           onClick={setActive}
                         >
-                          ★ 设为当前服务
+                          {t.setActivePrimaryBtn}
                         </button>
                       )}
                     </div>
 
                     <SettingsCard
-                      title="服务商"
-                      description="选择预设或自定义，名称仅用于本地区分。"
+                      title={t.providerCardTitle}
+                      description={t.providerCardDesc}
                     >
                 <label className={fieldClass}>
-                  <span className={fieldLabelClass}>Provider 预设</span>
+                  <span className={fieldLabelClass}>
+                    {t.providerPresetLabel}
+                  </span>
                   <select
                     className={inputClass}
                     value={selected.provider}
@@ -877,35 +873,35 @@ export default function SettingsPanel({
                   >
                     {catalog.map((profile) => (
                       <option key={profile.id} value={profile.id}>
-                        {profile.label}
+                        {t.providerPresetName(profile.id, profile.label)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className={fieldClass}>
-                  <span className={fieldLabelClass}>名称</span>
+                  <span className={fieldLabelClass}>{t.nameLabel}</span>
                   <input
                     className={inputClass}
                     value={selected.name}
                     onChange={(event) => updateField('name', event.target.value)}
-                    placeholder="例如：MiniMax"
+                    placeholder={t.namePlaceholder}
                     spellCheck={false}
                   />
                 </label>
                     </SettingsCard>
 
                     <SettingsCard
-                      title={selectedIsCli ? '本地 CLI' : '连接'}
+                      title={
+                        selectedIsCli ? t.cliCardTitle : t.connectionCardTitle
+                      }
                       description={
-                        selectedIsCli
-                          ? '直接调用本机已登录的 CLI。默认禁用工具调用并在隔离空目录运行，防止 PDF 提示词注入。'
-                          : 'Base URL 指向 OpenAI 兼容端点；API Key 只写不读。'
+                        selectedIsCli ? t.cliCardDesc : t.connectionCardDesc
                       }
                     >
                 <label className={fieldClass}>
                   <span className={fieldLabelClass}>
-                    {selectedIsCli ? 'CLI 命令或绝对路径' : 'Base URL'}
+                    {selectedIsCli ? t.cliCommandLabel : t.baseUrlLabel}
                   </span>
                   <input
                     className={inputClass}
@@ -927,7 +923,7 @@ export default function SettingsPanel({
                 {!selectedIsCli && (
                   <>
                 <label className={fieldClass}>
-                  <span className={fieldLabelClass}>API Key</span>
+                  <span className={fieldLabelClass}>{t.apiKeyLabel}</span>
                   <div className="flex gap-1.5">
                     <input
                       className={`${inputClass} min-w-0 flex-1`}
@@ -938,8 +934,8 @@ export default function SettingsPanel({
                       }
                       placeholder={
                         selected.has_api_key
-                          ? '已保存，留空则不修改'
-                          : '粘贴 API Key'
+                          ? t.apiKeySavedPlaceholder
+                          : t.apiKeyPastePlaceholder
                       }
                       autoComplete="new-password"
                       spellCheck={false}
@@ -949,7 +945,7 @@ export default function SettingsPanel({
                       className={ghostButtonClass}
                       onClick={() => setKeyVisible((visible) => !visible)}
                     >
-                      {keyVisible ? '隐藏' : '显示'}
+                      {keyVisible ? t.hide : t.show}
                     </button>
                   </div>
                 </label>
@@ -962,12 +958,12 @@ export default function SettingsPanel({
                       onClick={() => toggleClearKey(selected.id)}
                     >
                       {clearKeys[selected.id]
-                        ? '取消清除已保存的 Key'
-                        : '清除已保存的 Key'}
+                        ? t.cancelClearKey
+                        : t.clearSavedKey}
                     </button>
                     {clearKeys[selected.id] && (
                       <span className="text-xs text-fg-dim">
-                        保存后将删除该服务商的 key
+                        {t.clearKeyHint}
                       </span>
                     )}
                   </div>
@@ -977,16 +973,14 @@ export default function SettingsPanel({
                     </SettingsCard>
 
                     <SettingsCard
-                      title="模型"
+                      title={t.modelCardTitle}
                       description={
-                        selectedIsCli
-                          ? '可选覆盖模型名，留空则使用该 CLI 的默认模型。点击「测试连接」验证本机 CLI 与登录态。'
-                          : '选择服务商提供的模型，或手动填写模型 ID。'
+                        selectedIsCli ? t.modelCardDescCli : t.modelCardDescHttp
                       }
                     >
                 <label className={fieldClass}>
                   <span className={fieldLabelClass}>
-                    {selectedIsCli ? '模型（可选）' : '模型'}
+                    {selectedIsCli ? t.modelFieldCli : t.modelFieldHttp}
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     <input
@@ -998,9 +992,9 @@ export default function SettingsPanel({
                       }
                       placeholder={
                         selectedIsCli
-                          ? '留空则使用 CLI 默认模型'
+                          ? t.modelPlaceholderCli
                           : selectedProfile?.default_model ||
-                            '手动输入模型 ID'
+                            t.modelPlaceholderHttp
                       }
                       spellCheck={false}
                     />
@@ -1011,10 +1005,10 @@ export default function SettingsPanel({
                       disabled={modelsLoading[selected.id] === true}
                     >
                       {modelsLoading[selected.id]
-                        ? '拉取中…'
+                        ? t.fetchingModels
                         : selectedIsCli
-                          ? '常用模型'
-                          : '拉取模型'}
+                          ? t.commonModelsBtn
+                          : t.fetchModelsBtn}
                     </button>
                     <button
                       type="button"
@@ -1022,7 +1016,7 @@ export default function SettingsPanel({
                       onClick={() => void testConnection(selected)}
                       disabled={probe?.status === 'loading'}
                     >
-                      测试连接
+                      {t.testConnectionBtn}
                     </button>
                   </div>
                   <datalist id={datalistId}>
@@ -1034,7 +1028,7 @@ export default function SettingsPanel({
 
                 {modelsByProvider[selected.id] && (
                   <p className="mt-1.5 text-xs text-fg-dim">
-                    已获取 {models.length} 个模型，可直接选择或手动输入
+                    {t.fetchedModelsCount(models.length)}
                   </p>
                 )}
                 {modelErrors[selected.id] && (
@@ -1043,11 +1037,13 @@ export default function SettingsPanel({
                   </div>
                 )}
                 {probe?.status === 'loading' && (
-                  <p className="mt-1.5 text-xs text-fg-dim">正在测试连接…</p>
+                  <p className="mt-1.5 text-xs text-fg-dim">
+                    {t.testingConnection}
+                  </p>
                 )}
                 {probe?.status === 'ok' && probe.result && (
                   <p className="mt-2 text-xs text-ok">
-                    连接成功 · {probe.result.latency_ms} ms · {probe.result.model}
+                    {t.connectionOk(probe.result.latency_ms, probe.result.model)}
                   </p>
                 )}
                 {probe?.status === 'error' && (
@@ -1060,11 +1056,11 @@ export default function SettingsPanel({
                 {!selectedIsCli && (
                 <details className="rounded-xl border border-border bg-bg p-4">
                   <summary className="cursor-pointer text-[13px] font-medium">
-                    高级兼容性
+                    {t.advancedCompat}
                   </summary>
                   <div className="mt-3 grid gap-2">
                     <label className="flex items-center justify-between gap-3 text-xs text-fg-dim">
-                      <span>JSON 模式</span>
+                      <span>{t.jsonModeLabel}</span>
                       <select
                         className={`${selectClass} max-w-[280px]`}
                         value={
@@ -1085,19 +1081,19 @@ export default function SettingsPanel({
                         }
                       >
                         <option value="auto">
-                          跟随预设（
-                          {selectedProfile?.capabilities.json_mode
-                            ? '开启'
-                            : '关闭'}
-                          ）
+                          {t.followPreset(
+                            selectedProfile?.capabilities.json_mode
+                              ? t.enabled
+                              : t.disabled,
+                          )}
                         </option>
-                        <option value="on">开启</option>
-                        <option value="off">关闭</option>
+                        <option value="on">{t.enabled}</option>
+                        <option value="off">{t.disabled}</option>
                       </select>
                     </label>
 
                     <label className="flex items-center justify-between gap-3 text-xs text-fg-dim">
-                      <span>max tokens 字段</span>
+                      <span>{t.maxTokensFieldLabel}</span>
                       <select
                         className={`${selectClass} max-w-[280px]`}
                         value={selected.compat.max_tokens_field ?? 'auto'}
@@ -1111,9 +1107,9 @@ export default function SettingsPanel({
                         }
                       >
                         <option value="auto">
-                          跟随预设（
-                          {selectedProfile?.capabilities.max_tokens_field}
-                          ）
+                          {t.followPreset(
+                            selectedProfile?.capabilities.max_tokens_field ?? '',
+                          )}
                         </option>
                         <option value="max_tokens">max_tokens</option>
                         <option value="max_completion_tokens">
@@ -1123,7 +1119,7 @@ export default function SettingsPanel({
                     </label>
 
                     <label className="flex items-center justify-between gap-3 text-xs text-fg-dim">
-                      <span>Thinking 模式</span>
+                      <span>{t.thinkingModeLabel}</span>
                       <select
                         className={`${selectClass} max-w-[280px]`}
                         value={selected.compat.thinking_mode ?? 'auto'}
@@ -1137,21 +1133,27 @@ export default function SettingsPanel({
                         }
                       >
                         <option value="auto">
-                          跟随预设（
-                          {thinkingModeLabel(
-                            selectedProfile?.capabilities.thinking_mode ??
-                              'default',
+                          {t.followPreset(
+                            t.thinkingModeValue(
+                              selectedProfile?.capabilities.thinking_mode ??
+                                'default',
+                            ),
                           )}
-                          ）
                         </option>
-                        <option value="default">默认（不发送）</option>
-                        <option value="disabled">禁用</option>
-                        <option value="adaptive">自适应</option>
+                        <option value="default">
+                          {t.thinkingModeValue('default')}
+                        </option>
+                        <option value="disabled">
+                          {t.thinkingModeValue('disabled')}
+                        </option>
+                        <option value="adaptive">
+                          {t.thinkingModeValue('adaptive')}
+                        </option>
                       </select>
                     </label>
 
                     <label className="flex items-center justify-between gap-3 text-xs text-fg-dim">
-                      <span>Thinking 参数格式</span>
+                      <span>{t.thinkingFormatLabel}</span>
                       <select
                         className={`${selectClass} max-w-[280px]`}
                         value={selected.compat.thinking_format ?? 'auto'}
@@ -1165,9 +1167,9 @@ export default function SettingsPanel({
                         }
                       >
                         <option value="auto">
-                          跟随预设（
-                          {selectedProfile?.capabilities.thinking_format}
-                          ）
+                          {t.followPreset(
+                            selectedProfile?.capabilities.thinking_format ?? '',
+                          )}
                         </option>
                         <option value="thinking">thinking</option>
                         <option value="enable_thinking">enable_thinking</option>
@@ -1175,7 +1177,7 @@ export default function SettingsPanel({
                     </label>
 
                     <label className="flex items-center justify-between gap-3 text-xs text-fg-dim">
-                      <span>Temperature 参数</span>
+                      <span>{t.temperatureLabel}</span>
                       <select
                         className={`${selectClass} max-w-[280px]`}
                         value={
@@ -1195,9 +1197,9 @@ export default function SettingsPanel({
                           )
                         }
                       >
-                        <option value="auto">自动（推理模型默认省略）</option>
-                        <option value="on">始终发送</option>
-                        <option value="off">不发送</option>
+                        <option value="auto">{t.temperatureAuto}</option>
+                        <option value="on">{t.temperatureAlways}</option>
+                        <option value="off">{t.temperatureNever}</option>
                       </select>
                     </label>
                   </div>
@@ -1210,7 +1212,7 @@ export default function SettingsPanel({
                     onClick={() => removeProvider(selected.id)}
                     disabled={settings.providers.length <= 1}
                   >
-                    删除此服务商
+                    {t.deleteProviderBtn}
                   </button>
                 </div>
                   </div>
@@ -1223,19 +1225,19 @@ export default function SettingsPanel({
         <footer className="flex items-center justify-between gap-3 border-t border-border px-[22px] py-3">
           <span className="text-xs text-fg-dim">
             {page === 'network'
-              ? '网络设置修改后立即生效。'
+              ? t.networkFooterHint
               : saved
-                ? '已保存'
+                ? t.savedNotice
                 : selectedIsCli
-                  ? '本地 CLI 复用本机登录态，默认禁用工具调用。'
-                  : 'API key 保存在本机 credentials.json，不会写入日志。'}
+                  ? t.cliFooterHint
+                  : t.httpFooterHint}
           </span>
           <div className="flex gap-2">
             <button
               className="rounded-md border border-border bg-transparent px-4 py-[7px] text-fg-dim"
               onClick={onClose}
             >
-              关闭
+              {t.close}
             </button>
             {page === 'providers' && (
               <button
@@ -1243,7 +1245,7 @@ export default function SettingsPanel({
                 onClick={() => void submit()}
                 disabled={busy || !settings || settings.providers.length === 0}
               >
-                {busy ? '保存中' : '保存'}
+                {busy ? t.saving : t.save}
               </button>
             )}
           </div>

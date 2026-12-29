@@ -1,6 +1,7 @@
 import { useRef, type ChangeEvent } from 'react';
 
 import type { AppView } from '../hooks/useFeed';
+import { useI18n } from '../hooks/useI18n';
 import { MAX_INTERESTS } from '../lib/papers';
 
 interface SidebarProps {
@@ -32,6 +33,7 @@ export default function Sidebar({
   localPdfError,
   onOpenSettings,
 }: SidebarProps) {
+  const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   return (
@@ -39,9 +41,9 @@ export default function Sidebar({
       <nav className="flex flex-col gap-0.5">
         {(
           [
-            ['feed', '▤', '推荐'],
-            ['search', '⌕', '搜索'],
-            ['library', '★', '论文库'],
+            ['feed', '▤', t.navFeed],
+            ['search', '⌕', t.navSearch],
+            ['library', '★', t.navLibrary],
           ] as const
         ).map(([id, icon, label]) => (
           <button
@@ -61,7 +63,7 @@ export default function Sidebar({
 
       <div className="flex flex-col gap-0.5">
         <div className="px-2.5 pb-1.5 pt-1 text-[11px] uppercase tracking-[0.6px] text-fg-dim">
-          兴趣
+          {t.interestsHeading}
         </div>
         <button
           className={`flex w-full items-center gap-2 overflow-hidden rounded-lg border px-2.5 py-2 text-left text-[13px] transition-colors ${
@@ -75,7 +77,7 @@ export default function Sidebar({
           }}
         >
           <span className="w-4 text-center opacity-80">✦</span>
-          全部兴趣
+          {t.allInterests}
           <span className="ml-auto text-[11px] text-fg-dim">
             {interests.length}
           </span>
@@ -100,7 +102,7 @@ export default function Sidebar({
             <button
               className="h-[22px] w-[22px] flex-none rounded-md text-[13px] text-fg-dim opacity-0 transition-opacity hover:bg-[rgba(255,122,122,0.12)] hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
               onClick={() => onRemoveInterest(interest)}
-              aria-label={`删除兴趣 ${interest}`}
+              aria-label={t.removeInterestAria(interest)}
             >
               ×
             </button>
@@ -118,7 +120,7 @@ export default function Sidebar({
             className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-xs text-fg outline-none focus:border-accent"
             value={interestDraft}
             onChange={(e) => onInterestDraftChange(e.target.value)}
-            placeholder="添加英文兴趣…"
+            placeholder={t.addInterestPlaceholder}
             spellCheck={false}
             maxLength={80}
           />
@@ -132,7 +134,7 @@ export default function Sidebar({
         </form>
         {interests.length >= MAX_INTERESTS && (
           <p className="mx-2.5 mt-0.5 text-[11px] text-fg-dim">
-            最多 {MAX_INTERESTS} 个兴趣
+            {t.maxInterestsHint(MAX_INTERESTS)}
           </p>
         )}
       </div>
@@ -150,7 +152,7 @@ export default function Sidebar({
           onClick={() => fileInputRef.current?.click()}
         >
           <span className="w-4 text-center opacity-80">⇪</span>
-          打开本地 PDF
+          {t.openLocalPdf}
         </button>
         {localPdfError && (
           <p className="mx-2 my-0 text-[11px] text-danger">{localPdfError}</p>
@@ -160,7 +162,7 @@ export default function Sidebar({
           onClick={onOpenSettings}
         >
           <span className="w-4 text-center opacity-80">⚙</span>
-          设置
+          {t.settings}
         </button>
       </div>
     </aside>

@@ -1,3 +1,4 @@
+import { useI18n } from '../hooks/useI18n';
 import type { PaperFlags } from '../hooks/useLibrary';
 import { formatRelativeDate } from '../lib/papers';
 import type { Paper } from '../types';
@@ -15,6 +16,7 @@ export default function PaperCard({
   flags,
   onSelect,
 }: PaperCardProps) {
+  const { locale, t } = useI18n();
   const isRead = flags?.is_read === true;
   const isSaved = flags?.is_saved === true;
 
@@ -36,8 +38,8 @@ export default function PaperCard({
         {isSaved && (
           <span
             className="shrink-0 text-xs text-accent"
-            title="已收藏"
-            aria-label="已收藏"
+            title={t.savedBadge}
+            aria-label={t.savedBadge}
           >
             ★
           </span>
@@ -45,14 +47,14 @@ export default function PaperCard({
       </div>
       <p className="m-0 text-xs text-fg-dim">
         {paper.authors.slice(0, 3).join(', ')}
-        {paper.authors.length > 3 && ' 等'}
+        {paper.authors.length > 3 && t.etAl}
         {' · '}
         <span title={paper.published.slice(0, 10)}>
-          {formatRelativeDate(paper.published)}
+          {formatRelativeDate(paper.published, Date.now(), locale)}
         </span>
         {' · '}
         {paper.source}
-        {isRead && ' · 已读'}
+        {isRead && ` · ${t.readBadge}`}
       </p>
       <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-fg-dim">
         {paper.abstract_text}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import { useI18n } from '../hooks/useI18n';
 import { pdfjs } from '../lib/pdfjs';
 import { extractPageText } from '../lib/pdfText';
 import { ipcErrorMessage } from '../lib/ipcError';
@@ -71,6 +72,7 @@ export default function PdfPane({
   onPageText,
   getPageText,
 }: PdfPaneProps) {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
@@ -146,7 +148,7 @@ export default function PdfPane({
         canvas.style.height = `${viewport.height}px`;
 
         const context = canvas.getContext('2d');
-        if (!context) throw new Error('无法创建 PDF 画布');
+        if (!context) throw new Error(t.pdfCanvasError);
 
         const renderTask = pdfPage.render({
           canvas,
@@ -402,7 +404,7 @@ export default function PdfPane({
           onClick={() => onPageChange(page - 1)}
           disabled={page <= 1}
         >
-          上一页
+          {t.prevPage}
         </button>
         <input
           className="w-[52px] rounded-md border border-border bg-bg px-1.5 py-1 text-center text-fg outline-none focus:border-accent"
@@ -414,7 +416,7 @@ export default function PdfPane({
           onKeyDown={(event) => {
             if (event.key === 'Enter') commitPageInput();
           }}
-          aria-label="页码"
+          aria-label={t.pageNumberAria}
         />
         <span className="text-xs text-fg-dim">/ {numPages}</span>
         <button
@@ -422,7 +424,7 @@ export default function PdfPane({
           onClick={() => onPageChange(page + 1)}
           disabled={page >= numPages}
         >
-          下一页
+          {t.nextPage}
         </button>
 
         <span className="flex-1" />
@@ -441,23 +443,23 @@ export default function PdfPane({
               window.setTimeout(() => searchInputRef.current?.focus(), 0);
             }
           }}
-          title="文内搜索（Cmd/Ctrl+F）"
+          title={t.findTooltip}
         >
-          查找
+          {t.findAction}
         </button>
 
         <button
           className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
           onClick={() => onScaleChange(clampScale(scale - SCALE_STEP))}
           disabled={scale <= MIN_SCALE}
-          aria-label="缩小"
+          aria-label={t.zoomOutAria}
         >
           −
         </button>
         <button
           className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
           onClick={() => onScaleChange(1)}
-          title="重置缩放"
+          title={t.resetZoomTitle}
         >
           {Math.round(scale * 100)}%
         </button>
@@ -465,16 +467,16 @@ export default function PdfPane({
           className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
           onClick={() => onScaleChange(clampScale(scale + SCALE_STEP))}
           disabled={scale >= MAX_SCALE}
-          aria-label="放大"
+          aria-label={t.zoomInAria}
         >
           ＋
         </button>
         <button
           className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
           onClick={fitWidth}
-          title="适应窗口宽度"
+          title={t.fitWidthTitle}
         >
-          适宽
+          {t.fitWidth}
         </button>
       </div>
 
@@ -498,7 +500,7 @@ export default function PdfPane({
                 }
               }
             }}
-            placeholder="在 PDF 内搜索关键词…（Enter 查找 / 下一个，Shift+Enter 上一个）"
+            placeholder={t.pdfSearchPlaceholder}
             spellCheck={false}
           />
           <button
@@ -506,20 +508,24 @@ export default function PdfPane({
             onClick={() => void runSearch(searchQuery)}
             disabled={searchBusy || !searchQuery.trim()}
           >
-            {searchBusy ? '搜索中…' : '查找'}
+            {searchBusy ? t.pdfSearching : t.findAction}
           </button>
           {activeSearchQuery && !searchBusy && (
             <span className="shrink-0 text-fg-dim">
               {searchHits.length > 0
-                ? `${searchHitIndex + 1}/${searchHits.length} 页（共 ${totalMatches} 处）`
-                : '无匹配'}
+                ? t.pdfSearchMatches(
+                    searchHitIndex + 1,
+                    searchHits.length,
+                    totalMatches,
+                  )
+                : t.pdfSearchNoMatches}
             </span>
           )}
           <button
             className="rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
             onClick={() => stepSearch(-1)}
             disabled={searchHits.length === 0}
-            aria-label="上一个匹配页"
+            aria-label={t.prevMatchAria}
           >
             ↑
           </button>
@@ -527,14 +533,14 @@ export default function PdfPane({
             className="rounded-md border border-border px-2 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
             onClick={() => stepSearch(1)}
             disabled={searchHits.length === 0}
-            aria-label="下一个匹配页"
+            aria-label={t.nextMatchAria}
           >
             ↓
           </button>
           <button
             className="rounded-md px-1.5 py-1 text-fg-dim hover:bg-bg-hover hover:text-fg"
             onClick={closeSearch}
-            aria-label="关闭查找"
+            aria-label={t.closeFindAria}
           >
             ✕
           </button>
@@ -561,7 +567,7 @@ export default function PdfPane({
           <div ref={textLayerRef} className="textLayer" />
           {rendering && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[rgba(18,20,26,0.35)] text-xs text-fg">
-              渲染中…
+              {t.rendering}
             </div>
           )}
         </div>

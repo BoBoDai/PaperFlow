@@ -7,6 +7,7 @@ import {
   translateTextStream,
 } from '../api/ipc';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { useI18n } from '../hooks/useI18n';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type { Paper, QaScope, QaTurn, Summary, Translation } from '../types';
 import ReviewTab from './ReviewTab';
@@ -73,6 +74,7 @@ export default function AiPanel({
   getPageText,
   getFullText,
 }: AiPanelProps) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<AiPanelTab>(initialTab);
   const [scope, setScope] = useState<'current_page' | 'full_paper'>(
     'current_page',
@@ -131,7 +133,7 @@ export default function AiPanel({
           message.streaming
             ? {
                 ...message,
-                content: message.content || '已停止生成',
+                content: message.content || t.stoppedGeneration,
                 streaming: false,
               }
             : message,
@@ -150,7 +152,7 @@ export default function AiPanel({
           message.streaming
             ? {
                 ...message,
-                content: message.content || '已停止翻译',
+                content: message.content || t.stoppedTranslation,
                 streaming: false,
               }
             : message,
@@ -167,9 +169,7 @@ export default function AiPanel({
     if (busy || translationBusy) return;
 
     const question =
-      mode === 'selection'
-        ? '请解释这段选中内容的含义和在论文中的作用。'
-        : raw.trim();
+      mode === 'selection' ? t.explainSelectionPrompt : raw.trim();
     if (!question) return;
 
     const effectiveScope = overrideScope ?? scope;
@@ -200,7 +200,7 @@ export default function AiPanel({
       id: messageId(),
       role: 'user',
       content: question,
-      display: mode === 'selection' ? '解释选中内容' : question,
+      display: mode === 'selection' ? t.explainSelection : question,
       scope: qaScope,
       page,
     };
@@ -235,9 +235,7 @@ export default function AiPanel({
       }
 
       if (!context.trim()) {
-        throw new Error(
-          '没有可用的 PDF 文本。该 PDF 可能是扫描版，或文本尚未提取完成。',
-        );
+        throw new Error(t.noPdfTextError);
       }
 
       if (requestId !== requestIdRef.current) return;
@@ -427,7 +425,7 @@ export default function AiPanel({
           }`}
           onClick={() => setTab('chat')}
         >
-          问答
+          {t.tabChat}
         </button>
         <button
           className={`flex-1 border-b-2 px-3 py-2.5 text-[13px] ${
@@ -437,7 +435,7 @@ export default function AiPanel({
           }`}
           onClick={() => setTab('summary')}
         >
-          分析
+          {t.tabSummary}
         </button>
         <button
           className={`flex-1 border-b-2 px-3 py-2.5 text-[13px] ${
@@ -447,7 +445,7 @@ export default function AiPanel({
           }`}
           onClick={() => setTab('review')}
         >
-          审稿
+          {t.tabReview}
         </button>
       </div>
 
@@ -464,7 +462,7 @@ export default function AiPanel({
       {tab === 'summary' && (
         <div className="flex-1 overflow-y-auto px-4 py-3.5">
           {summaryBusy && !summaryStream && (
-            <p className="px-4 py-6 text-[13px] text-fg-dim">分析中…</p>
+            <p className="px-4 py-6 text-[13px] text-fg-dim">{t.analyzing}</p>
           )}
           {summaryBusy && summaryStream && (
             <p className="mb-2.5 whitespace-pre-wrap">{summaryStream}</p>
@@ -481,7 +479,7 @@ export default function AiPanel({
                 className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
                 onClick={onRetrySummary}
               >
-                重试分析
+                {t.retrySummary}
               </button>
             </>
           )}
@@ -490,7 +488,7 @@ export default function AiPanel({
           )}
           {!summaryBusy && !summaryError && !summary && (
             <p className="px-4 py-6 text-[13px] text-fg-dim">
-              尚未生成分析。
+              {t.noSummaryYet}
             </p>
           )}
         </div>
@@ -506,28 +504,28 @@ export default function AiPanel({
                   aria-pressed={scope === 'current_page'}
                   onClick={() => setScope('current_page')}
                 >
-                  当前页
+                  {t.scopeCurrentPage}
                 </button>
                 <button
                   className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:text-accent disabled:opacity-45"
                   aria-pressed={scope === 'full_paper'}
                   onClick={() => setScope('full_paper')}
                 >
-                  全文
+                  {t.scopeFullPaper}
                 </button>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs text-fg-dim">
                   {scope === 'current_page'
-                    ? `第 ${currentPage} 页`
-                    : '全文（超长时截断）'}
+                    ? t.scopePageIndicator(currentPage)
+                    : t.scopeFullIndicator}
                 </span>
                 {messages.length > 0 && !busy && !translationBusy && (
                   <button
                     className="rounded border border-border px-1.5 py-0.5 text-[11px] text-fg-dim hover:border-accent hover:text-accent"
                     onClick={() => setMessages([])}
                   >
-                    清空
+                    {t.clearChat}
                   </button>
                 )}
               </div>
@@ -536,7 +534,7 @@ export default function AiPanel({
             <div className="flex flex-col gap-2.5">
               {messages.length === 0 && (
                 <p className="px-4 py-6 text-[13px] text-fg-dim">
-                  基于 PDF 内容提问。选中文字后可以让 AI 解释或翻译。
+                  {t.chatEmptyHint}
                 </p>
               )}
 
@@ -551,17 +549,17 @@ export default function AiPanel({
                     }`}
                   >
                     <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-fg-dim">
-                      <span>译文</span>
+                      <span>{t.translationLabel}</span>
                       <div className="flex items-center gap-2">
                         {message.truncated && (
-                          <span>原文过长，已截断</span>
+                          <span>{t.translationTruncated}</span>
                         )}
                         {!message.streaming && !message.error && (
                           <button
                             className="rounded border border-border px-1.5 py-0.5 text-[10px] text-fg-dim hover:border-accent hover:text-accent"
                             onClick={() => void copyTranslation(message)}
                           >
-                            {copiedId === message.id ? '已复制' : '复制'}
+                            {copiedId === message.id ? t.copied : t.copy}
                           </button>
                         )}
                       </div>
@@ -574,7 +572,7 @@ export default function AiPanel({
                     <div className="whitespace-pre-wrap break-words select-text">
                       {message.content}
                       {message.streaming && !message.content && (
-                        <span className="text-fg-dim">翻译中…</span>
+                        <span className="text-fg-dim">{t.translating}</span>
                       )}
                       {message.streaming && message.content && (
                         <span className="animate-[chat-blink_1s_steps(1)_infinite] text-accent">
@@ -584,7 +582,7 @@ export default function AiPanel({
                     </div>
                     {message.model && (
                       <div className="mt-1.5 text-[11px] text-fg-dim">
-                        模型 {message.model}
+                        {t.modelLabel(message.model)}
                       </div>
                     )}
                   </div>
@@ -599,7 +597,7 @@ export default function AiPanel({
                   >
                     {message.display ?? message.content}
                     {message.streaming && !message.content && (
-                      <span className="text-fg-dim">思考中…</span>
+                      <span className="text-fg-dim">{t.thinking}</span>
                     )}
                     {message.streaming && message.content && (
                       <span className="animate-[chat-blink_1s_steps(1)_infinite] text-accent">
@@ -608,8 +606,7 @@ export default function AiPanel({
                     )}
                     {message.contextTruncated && (
                       <div className="mt-1.5 text-[11px] text-fg-dim">
-                        上下文较长，已省略中间部分（发送 {message.contextChars}{' '}
-                        字符）
+                        {t.contextTruncatedNotice(message.contextChars)}
                       </div>
                     )}
                     {message.role === 'assistant' &&
@@ -617,13 +614,13 @@ export default function AiPanel({
                       !message.error && (
                         <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-fg-dim">
                           <span>
-                            {message.model ? `模型 ${message.model}` : ''}
+                            {message.model ? t.modelLabel(message.model) : ''}
                           </span>
                           <button
                             className="rounded border border-border px-1.5 py-0.5 text-[10px] text-fg-dim hover:border-accent hover:text-accent"
                             onClick={() => void copyTranslation(message)}
                           >
-                            {copiedId === message.id ? '已复制' : '复制'}
+                            {copiedId === message.id ? t.copied : t.copy}
                           </button>
                         </div>
                       )}
@@ -638,7 +635,7 @@ export default function AiPanel({
             {selectionText && (
               <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-dashed border-accent px-2.5 py-2 text-xs text-fg-dim">
                 <span className="truncate">
-                  已选中 {selectionText.length} 字符
+                  {t.selectionCount(selectionText.length)}
                 </span>
                 <div className="flex shrink-0 gap-1.5">
                   <button
@@ -648,14 +645,14 @@ export default function AiPanel({
                     }
                     onClick={() => void translateSelection()}
                   >
-                    {translationBusy ? '翻译中…' : '翻译'}
+                    {translationBusy ? t.translating : t.translate}
                   </button>
                   <button
                     className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
                     disabled={busy || translationBusy || !pdfReady}
                     onClick={() => void send('', 'selection')}
                   >
-                    解释选中内容
+                    {t.explainSelection}
                   </button>
                 </div>
               </div>
@@ -663,7 +660,7 @@ export default function AiPanel({
 
             {extracting && (
               <p className="m-0 text-xs text-fg-dim">
-                正在提取全文… {extracting.done}/{extracting.total} 页
+                {t.extractingFullText(extracting.done, extracting.total)}
               </p>
             )}
 
@@ -684,9 +681,9 @@ export default function AiPanel({
               placeholder={
                 pdfReady
                   ? scope === 'current_page'
-                    ? '基于当前页提问…（Enter 发送）'
-                    : '基于全文提问…（Enter 发送）'
-                  : 'PDF 加载中，问答暂不可用'
+                    ? t.askCurrentPagePlaceholder
+                    : t.askFullPaperPlaceholder
+                  : t.pdfLoadingQaDisabled
               }
               disabled={!pdfReady || busy || translationBusy}
               maxLength={2000}
@@ -694,14 +691,14 @@ export default function AiPanel({
 
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className="text-xs text-fg-dim">
-                内容会发送到当前模型服务商
+                {t.sendProviderNotice}
               </span>
               {busy || translationBusy ? (
                 <button
                   className="rounded-md border border-danger px-4 py-[7px] text-[12.5px] text-danger hover:bg-[rgba(255,122,122,0.12)]"
                   onClick={stopActiveStream}
                 >
-                  停止
+                  {t.stop}
                 </button>
               ) : (
                 <button
@@ -709,7 +706,7 @@ export default function AiPanel({
                   disabled={!pdfReady || !draft.trim()}
                   onClick={() => void send(draft, 'typed')}
                 >
-                  发送
+                  {t.send}
                 </button>
               )}
             </div>

@@ -1,4 +1,5 @@
 import type { Paper } from '../types';
+import type { Locale } from './i18n';
 
 export const MAX_LOCAL_PDF_BYTES = 32 * 1024 * 1024;
 export const MAX_INTERESTS = 8;
@@ -48,12 +49,22 @@ export function containsCjk(text: string): boolean {
   return /[㐀-䶿一-鿿豈-﫿]/.test(text);
 }
 
-export function formatRelativeDate(iso: string, nowMs = Date.now()): string {
+export function formatRelativeDate(
+  iso: string,
+  nowMs = Date.now(),
+  locale: Locale = 'zh',
+): string {
   const datePart = iso.slice(0, 10);
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return datePart;
 
   const diffDays = Math.floor((nowMs - parsed) / 86_400_000);
+  if (locale === 'en') {
+    if (diffDays <= 0) return 'Today';
+    if (diffDays === 1) return 'Yesterday';
+    if (diffDays <= 14) return `${diffDays}d ago`;
+    return datePart;
+  }
   if (diffDays <= 0) return '今天';
   if (diffDays === 1) return '昨天';
   if (diffDays <= 14) return `${diffDays} 天前`;

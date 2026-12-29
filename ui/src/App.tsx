@@ -19,8 +19,10 @@ import {
   useFeed,
   type AppView,
 } from './hooks/useFeed';
+import { useI18n } from './hooks/useI18n';
 import { useLibrary } from './hooks/useLibrary';
 import { usePaperSummary } from './hooks/usePaperSummary';
+import { formatHealthMessage } from './lib/i18n';
 import { ipcErrorMessage } from './lib/ipcError';
 import {
   MAX_LOCAL_PDF_BYTES,
@@ -33,6 +35,7 @@ import type { LibraryFilter, LlmSettingsView, Paper } from './types';
 type Conn = 'checking' | 'ok' | 'error';
 
 export default function App() {
+  const { locale, toggleLocale, t } = useI18n();
   const [conn, setConn] = useState<Conn>('checking');
   const [connMsg, setConnMsg] = useState('');
 
@@ -81,7 +84,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) {
       setConn('error');
-      setConnMsg('未在 Tauri 中运行 —— 请用 pnpm app:dev 启动');
+      setConnMsg('');
       return;
     }
     health()
@@ -117,7 +120,7 @@ export default function App() {
 
       setLocalPdfError(null);
       if (file.size > MAX_LOCAL_PDF_BYTES) {
-        setLocalPdfError('本地 PDF 超过 32 MiB 上限，无法打开。');
+        setLocalPdfError(t.localPdfTooLarge);
         return;
       }
 
@@ -125,17 +128,17 @@ export default function App() {
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
         if (!looksLikePdfBytes(bytes)) {
-          setLocalPdfError('所选文件不是有效的 PDF 文件。');
+          setLocalPdfError(t.localPdfInvalid);
           return;
         }
 
-        const title = file.name.replace(/\.pdf$/i, '') || '本地 PDF';
+        const title = file.name.replace(/\.pdf$/i, '') || t.localPdfFallbackTitle;
         const paper: Paper = {
           id: localPdfId(file.name, bytes),
           title,
           authors: [],
           abstract_text: '',
-          categories: ['本地文件'],
+          categories: [t.localPdfCategory],
           published: new Date(file.lastModified || Date.now()).toISOString(),
           pdf_url: '',
           source: 'local',
@@ -148,7 +151,7 @@ export default function App() {
         setLocalPdfError(ipcErrorMessage(e));
       }
     },
-    [],
+    [t],
   );
 
   const visibleFeedPapers = useMemo(
@@ -178,7 +181,7 @@ export default function App() {
           className="flex items-center justify-between gap-3 border-b border-border bg-bg-raised px-4 py-2.5 [-webkit-app-region:drag]"
         >
           <span className="font-semibold tracking-[0.2px]">PaperFlow</span>
-          <div className="flex items-center gap-3 [-webkit-app-region:no-drag]">
+          <div className="flex items-center gap-2.5 [-webkit-app-region:no-drag]">
             <span
               className={`text-xs ${
                 conn === 'ok'
@@ -188,20 +191,42 @@ export default function App() {
                     : 'text-fg-dim'
               }`}
             >
-              {connMsg || '检查中…'}
+              {conn === 'ok'
+                ? formatHealthMessage(connMsg, locale)
+                : conn === 'error'
+                  ? connMsg || t.notInTauri
+                  : t.checking}
             </span>
+            <button
+              className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11.5px] text-fg-dim hover:border-accent hover:text-fg"
+              onClick={toggleLocale}
+              title={t.switchLanguageTooltip}
+              aria-label={t.switchLanguageTooltip}
+            >
+              <span
+                className={locale === 'zh' ? 'font-semibold text-accent' : ''}
+              >
+                中
+              </span>
+              <span className="opacity-45">/</span>
+              <span
+                className={locale === 'en' ? 'font-semibold text-accent' : ''}
+              >
+                EN
+              </span>
+            </button>
             <button
               className="max-w-40 truncate rounded-full border border-border px-2.5 py-1 text-[11.5px] text-fg-dim hover:border-accent hover:text-accent"
               onClick={() => setSettingsOpen(true)}
-              title="当前模型服务"
+              title={t.currentModelTooltip}
             >
-              {activeProviderName || '未配置模型'}
+              {activeProviderName || t.unconfiguredModel}
             </button>
             <button
               className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:bg-bg-hover hover:text-fg"
               onClick={() => setSettingsOpen(true)}
             >
-              设置
+              {t.settings}
             </button>
           </div>
         </header>
@@ -234,7 +259,7 @@ export default function App() {
                       void feed.runSearch();
                     }
                   }}
-                  placeholder="搜索论文…（例如：diffusion models）"
+                  placeholder={t.searchPlaceholder}
                   spellCheck={false}
                 />
                 <button
@@ -242,7 +267,7 @@ export default function App() {
                   onClick={() => void feed.runSearch()}
                   disabled={feed.searchBusy || !feed.query.trim()}
                 >
-                  {feed.searchBusy ? '查询中' : '搜索'}
+                  {feed.searchBusy ? t.searching : t.searchAction}
                 </button>
               </div>
             ) : view === 'library' ? (
@@ -258,7 +283,7 @@ export default function App() {
                       }`}
                       onClick={() => library.setLibraryFilter(tab)}
                     >
-                      {tab === 'all' ? '全部' : tab === 'saved' ? '收藏' : '已读'}
+                      {t.libraryFilterLabel(tab)}
                     </button>
                   ))}
                 </div>
@@ -268,7 +293,7 @@ export default function App() {
                   onChange={(event) =>
                     library.setLibraryQuery(event.target.value)
                   }
-                  placeholder="全文检索本地论文库…"
+                  placeholder={t.librarySearchPlaceholder}
                   spellCheck={false}
                 />
               </header>
@@ -276,18 +301,16 @@ export default function App() {
               <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
                 <div>
                   <h2 className="m-0 text-base">
-                    {feed.selectedInterest ?? '全部兴趣'}
+                    {feed.selectedInterest ?? t.allInterests}
                   </h2>
                   <p className="m-0 mt-0.5 text-xs text-fg-dim">
                     {feed.activeInterests.length === 0
-                      ? '先在左侧添加兴趣'
-                      : `按最新发表排序 · ${feed.activeInterests.length} 个兴趣${
-                          feed.feedSource ? ` · ${feed.feedSource}` : ''
-                        }${
-                          feed.feedUpdatedAt
-                            ? ` · 更新于 ${feed.feedUpdatedAt}`
-                            : ''
-                        }`}
+                      ? t.feedNoInterestsHint
+                      : t.feedSubtitle(
+                          feed.activeInterests.length,
+                          feed.feedSource,
+                          feed.feedUpdatedAt,
+                        )}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -300,7 +323,7 @@ export default function App() {
                     onClick={() => feed.setUnreadOnly((value) => !value)}
                     aria-pressed={feed.unreadOnly}
                   >
-                    仅看未读
+                    {t.unreadOnly}
                   </button>
                   <button
                     className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
@@ -309,7 +332,7 @@ export default function App() {
                     }
                     disabled={feed.feedLoading || feed.activeInterests.length === 0}
                   >
-                    刷新
+                    {t.refresh}
                   </button>
                 </div>
               </header>
@@ -320,7 +343,7 @@ export default function App() {
               feed.effectiveQuery &&
               feed.effectiveQuery !== feed.submittedQuery && (
                 <p className="mx-4 mt-2 text-xs text-fg-dim">
-                  已按英文关键词搜索：
+                  {t.translatedQueryPrefix}
                   <strong className="font-medium text-accent">
                     {feed.effectiveQuery}
                   </strong>
@@ -332,7 +355,7 @@ export default function App() {
               feed.effectiveQuery === feed.submittedQuery &&
               containsCjk(feed.effectiveQuery) && (
                 <p className="mx-4 mt-2 text-xs text-fg-dim">
-                  未配置 LLM，已按中文原文检索，结果可能较少。
+                  {t.cjkWithoutLlmHint}
                 </p>
               )}
 
@@ -348,7 +371,7 @@ export default function App() {
                   <>
                     {feed.searchResults.length === 0 && !feed.searchBusy && (
                       <p className="px-4 py-6 text-[13px] text-fg-dim">
-                        还没有结果。输入关键词回车。
+                        {t.searchEmpty}
                       </p>
                     )}
                     {feed.searchResults.map((paper) => (
@@ -375,7 +398,7 @@ export default function App() {
                           }
                           disabled={feed.searchBusy}
                         >
-                          {feed.searchBusy ? '加载中…' : '加载更多结果'}
+                          {feed.searchBusy ? t.loadingMore : t.loadMoreResults}
                         </button>
                       )}
                   </>
@@ -389,7 +412,7 @@ export default function App() {
                     {library.libraryLoading &&
                       library.libraryPapers.length === 0 && (
                         <p className="px-4 py-6 text-[13px] text-fg-dim">
-                          正在加载论文库…
+                          {t.libraryLoading}
                         </p>
                       )}
                     {!library.libraryLoading &&
@@ -397,8 +420,8 @@ export default function App() {
                       library.libraryPapers.length === 0 && (
                         <p className="px-4 py-6 text-[13px] text-fg-dim">
                           {library.libraryQuery.trim()
-                            ? '本地论文库中没有匹配的论文。'
-                            : '还没有记录。点击论文阅读或收藏后会自动归档到这里。'}
+                            ? t.libraryEmptyMatch
+                            : t.libraryEmptyDefault}
                         </p>
                       )}
                     {library.libraryPapers.map((entry) => (
@@ -426,7 +449,7 @@ export default function App() {
                             )
                           }
                         >
-                          重试
+                          {t.retry}
                         </button>
                       </div>
                     )}
@@ -436,15 +459,15 @@ export default function App() {
                       !feed.feedError && (
                         <p className="px-4 py-6 text-[13px] text-fg-dim">
                           {feed.activeInterests.length === 0
-                            ? '还没有兴趣。在左侧添加一个主题。'
+                            ? t.feedEmptyNoInterests
                             : feed.unreadOnly && feed.feedPapers.length > 0
-                              ? '当前已加载的论文均已阅读，可点击下方加载更多。'
-                              : '最近没有匹配的论文。'}
+                              ? t.feedEmptyAllRead
+                              : t.feedEmptyNoMatches}
                         </p>
                       )}
                     {feed.feedPapers.length === 0 && feed.feedLoading && (
                       <p className="px-4 py-6 text-[13px] text-fg-dim">
-                        正在加载推荐…
+                        {t.feedLoading}
                       </p>
                     )}
 
@@ -462,7 +485,7 @@ export default function App() {
 
                     {feed.feedLoading && feed.feedPapers.length > 0 && (
                       <p className="px-4 py-6 text-[13px] text-fg-dim">
-                        加载更多…
+                        {t.loadingMore}
                       </p>
                     )}
                     {!feed.feedLoading &&
@@ -472,12 +495,12 @@ export default function App() {
                           className="my-2 block w-[calc(100%-16px)] rounded-lg border border-dashed border-border p-2 text-fg-dim hover:border-accent hover:text-accent"
                           onClick={feed.loadMore}
                         >
-                          加载更多
+                          {t.loadMore}
                         </button>
                       )}
                     {!feed.feedHasMore && feed.feedPapers.length > 0 && (
                       <p className="p-3 text-center text-xs text-fg-dim">
-                        没有更多了
+                        {t.noMoreItems}
                       </p>
                     )}
                   </>

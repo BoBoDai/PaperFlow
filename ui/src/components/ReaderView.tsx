@@ -9,6 +9,7 @@ import {
 
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { downloadPdf } from '../api/ipc';
+import { useI18n } from '../hooks/useI18n';
 import { ipcErrorMessage } from '../lib/ipcError';
 import { PDF_DOCUMENT_OPTIONS, pdfjs } from '../lib/pdfjs';
 import { extractFullText, extractPage } from '../lib/pdfText';
@@ -107,6 +108,7 @@ export default function ReaderView({
   onRetrySummary,
   onClose,
 }: ReaderViewProps) {
+  const { t } = useI18n();
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [page, setPage] = useState(1);
@@ -151,7 +153,7 @@ export default function ReaderView({
           data = new Uint8Array(initialPdfBuffer.slice(0));
         } else {
           if (!paper.pdf_url) {
-            throw new Error('这篇论文没有可用的 PDF 链接');
+            throw new Error(t.noPdfUrlError);
           }
 
           const raw = (await downloadPdf(paper.pdf_url)) as
@@ -231,13 +233,13 @@ export default function ReaderView({
     async (pageNumber: number) => {
       const cached = pageTextCache.current.get(pageNumber);
       if (cached !== undefined) return cached;
-      if (!doc) throw new Error('PDF 尚未加载');
+      if (!doc) throw new Error(t.pdfNotLoadedError);
 
       const text = await extractPage(doc, pageNumber);
       pageTextCache.current.set(pageNumber, text);
       return text;
     },
-    [doc],
+    [doc, t.pdfNotLoadedError],
   );
 
   const getFullText = useCallback(
@@ -246,7 +248,7 @@ export default function ReaderView({
         return Promise.resolve(fullTextRef.current);
       }
       if (!doc) {
-        return Promise.reject(new Error('PDF 尚未加载'));
+        return Promise.reject(new Error(t.pdfNotLoadedError));
       }
       if (!fullTextPromiseRef.current) {
         fullTextPromiseRef.current = extractFullText(doc, onProgress)
@@ -260,7 +262,7 @@ export default function ReaderView({
       }
       return fullTextPromiseRef.current;
     },
-    [doc],
+    [doc, t.pdfNotLoadedError],
   );
 
   const jumpToOutline = useCallback(
@@ -364,7 +366,7 @@ export default function ReaderView({
       className="fixed inset-0 z-20 flex flex-col bg-bg"
       role="dialog"
       aria-modal="true"
-      aria-label="论文阅读器"
+      aria-label={t.readerAriaLabel}
     >
       <header className="flex items-center gap-3 border-b border-border bg-bg-raised px-4 py-2.5">
         {outline.length > 0 && (
@@ -376,7 +378,7 @@ export default function ReaderView({
             }`}
             onClick={() => setOutlineOpen((open) => !open)}
           >
-            目录
+            {t.outline}
           </button>
         )}
         <span className="min-w-0 flex-1 truncate font-semibold">
@@ -384,18 +386,18 @@ export default function ReaderView({
         </span>
         {initialPdfBuffer && (
           <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-fg-dim">
-            本地 PDF
+            {t.localPdfTag}
           </span>
         )}
         {status === 'ready' && (
           <span className="text-xs text-fg-dim">
-            第 {page} / {numPages} 页
+            {t.pageProgress(page, numPages)}
           </span>
         )}
         <button
           className="rounded-md px-2 py-1 text-base text-fg-dim hover:bg-bg-hover hover:text-fg"
           onClick={onClose}
-          aria-label="关闭阅读器"
+          aria-label={t.closeReaderAria}
         >
           ✕
         </button>
@@ -405,7 +407,7 @@ export default function ReaderView({
         {outlineOpen && outline.length > 0 && (
           <aside className="flex w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-bg-raised p-2">
             <div className="px-2 pb-1.5 pt-1 text-[11px] font-medium uppercase tracking-[0.6px] text-fg-dim">
-              目录
+              {t.outline}
             </div>
             {outline.map((entry) => (
               <button
@@ -424,22 +426,20 @@ export default function ReaderView({
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
           {status === 'loading' && (
             <p className="px-4 py-6 text-[13px] text-fg-dim">
-              {initialPdfBuffer ? '正在解析本地 PDF…' : '正在下载并解析 PDF…'}
+              {initialPdfBuffer ? t.parsingLocalPdf : t.downloadingPdf}
             </p>
           )}
           {status === 'error' && (
             <div className="m-5 rounded-lg border border-border bg-bg-raised px-4 py-3.5 text-[13px] text-fg-dim">
               <p className={hasPdfSource ? 'text-danger' : 'text-fg-dim'}>
-                {hasPdfSource
-                  ? loadError
-                  : '该论文暂无可用的 PDF 链接，可在右侧查看摘要或进行基于摘要的审稿。'}
+                {hasPdfSource ? loadError : t.noPdfReaderNotice}
               </p>
               {hasPdfSource && !initialPdfBuffer && (
                 <button
                   className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
                   onClick={() => setReloadToken((token) => token + 1)}
                 >
-                  重试
+                  {t.retry}
                 </button>
               )}
             </div>
@@ -462,7 +462,7 @@ export default function ReaderView({
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="调整 AI 面板宽度（双击恢复默认）"
+          aria-label={t.resizeAiPanelAria}
           aria-valuemin={AI_MIN_WIDTH}
           aria-valuemax={Math.max(
             AI_MIN_WIDTH,

@@ -1,3 +1,4 @@
+import { useI18n } from '../hooks/useI18n';
 import type { Summary } from '../types';
 
 interface SummaryBodyProps {
@@ -5,6 +6,8 @@ interface SummaryBodyProps {
 }
 
 export default function SummaryBody({ summary }: SummaryBodyProps) {
+  const { t } = useI18n();
+
   return (
     <>
       <p className="mb-2.5 whitespace-pre-wrap">{summary.short}</p>
@@ -17,7 +20,7 @@ export default function SummaryBody({ summary }: SummaryBodyProps) {
         ))}
       </ul>
       <p className="m-0 text-xs text-fg-dim">
-        模型 {summary.model} · prompt {summary.prompt_version}
+        {t.summaryMeta(summary.model, summary.prompt_version)}
       </p>
     </>
   );
