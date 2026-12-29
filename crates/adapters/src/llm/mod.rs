@@ -17,7 +17,8 @@ mod streaming;
 mod tests;
 
 use paperflow_core::{
-    Answer, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary, Translation,
+    Answer, OutputLanguage, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary,
+    Translation,
 };
 
 pub use client::OpenAiCompatibleClient;
@@ -40,10 +41,10 @@ pub(crate) use error::map_http_error;
 #[cfg(test)]
 pub(crate) use parsing::{
     parse_answer, parse_chat_content, parse_keywords, parse_models_response, parse_persona_review,
-    parse_summary_text, parse_translation, strip_think_block,
+    parse_summary_text, parse_summary_text_for, parse_translation, strip_think_block,
 };
 #[cfg(test)]
-pub(crate) use prompts::build_qa_messages;
+pub(crate) use prompts::{build_qa_messages, persona_review_messages, summary_messages};
 #[cfg(test)]
 pub(crate) use streaming::{AnswerStream, Utf8StreamDecoder, next_sse_event};
 
@@ -54,10 +55,11 @@ pub(crate) use streaming::{AnswerStream, Utf8StreamDecoder, next_sse_event};
 #[allow(async_fn_in_trait)]
 pub trait LlmProvider {
     fn is_configured(&self) -> bool;
-    async fn summarize(&self, paper: &Paper) -> Result<Summary>;
+    async fn summarize(&self, paper: &Paper, language: OutputLanguage) -> Result<Summary>;
     async fn summarize_stream(
         &self,
         paper: &Paper,
+        language: OutputLanguage,
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Summary>;
     async fn to_english_keywords(&self, chinese_query: &str) -> Result<String>;
@@ -68,10 +70,11 @@ pub trait LlmProvider {
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Answer>;
 
-    async fn translate_text(&self, text: &str) -> Result<Translation>;
+    async fn translate_text(&self, text: &str, language: OutputLanguage) -> Result<Translation>;
     async fn translate_text_stream(
         &self,
         text: &str,
+        language: OutputLanguage,
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Translation>;
 }
@@ -87,5 +90,6 @@ pub trait ReviewProvider {
         paper: &Paper,
         persona: PersonaId,
         context: Option<&str>,
+        language: OutputLanguage,
     ) -> Result<PersonaReview>;
 }

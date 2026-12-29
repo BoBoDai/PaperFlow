@@ -10,6 +10,7 @@ fn qa_request(scope: QaScope, context: &str) -> QaRequest {
         context: context.into(),
         page: Some(2),
         history: Vec::new(),
+        language: paperflow_core::OutputLanguage::Zh,
     }
 }
 

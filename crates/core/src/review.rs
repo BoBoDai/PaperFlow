@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Paper;
+use crate::{OutputLanguage, Paper};
 
 /// The three orthogonal review lenses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -130,6 +130,14 @@ pub struct ReviewResult {
 
 impl ReviewResult {
     pub const PROMPT_VERSION: &'static str = "v1";
+
+    /// Language-isolated prompt version key for review caching.
+    pub const fn prompt_version_for(language: OutputLanguage) -> &'static str {
+        match language {
+            OutputLanguage::Zh => Self::PROMPT_VERSION,
+            OutputLanguage::En => "v1-en",
+        }
+    }
 }
 
 /// Input for a three-lens paper review.
@@ -139,4 +147,6 @@ pub struct ReviewRequest {
     /// Extracted full text, when the caller has it.
     #[serde(default)]
     pub context: Option<String>,
+    #[serde(default)]
+    pub language: OutputLanguage,
 }

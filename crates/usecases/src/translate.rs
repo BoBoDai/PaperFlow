@@ -10,10 +10,10 @@ use super::budget::truncate_context;
 use super::{App, TRANSLATE_TEXT_BUDGET};
 
 impl<A: PaperSearch, L: LlmProvider, O: PaperSearch> App<A, L, O> {
-    /// Translate text into Simplified Chinese.
+    /// Translate text into the requested output language.
     pub async fn translate_text(&self, request: TranslateRequest) -> Result<Translation> {
         let (text, truncated) = prepare_translation(&request.text)?;
-        let mut translation = self.llm.translate_text(&text).await?;
+        let mut translation = self.llm.translate_text(&text, request.language).await?;
         translation.truncated = truncated;
         Ok(translation)
     }
@@ -28,7 +28,10 @@ impl<A: PaperSearch, L: LlmProvider, O: PaperSearch> App<A, L, O> {
         F: FnMut(String) + Send,
     {
         let (text, truncated) = prepare_translation(&request.text)?;
-        let mut translation = self.llm.translate_text_stream(&text, &mut on_delta).await?;
+        let mut translation = self
+            .llm
+            .translate_text_stream(&text, request.language, &mut on_delta)
+            .await?;
         translation.truncated = truncated;
         Ok(translation)
     }

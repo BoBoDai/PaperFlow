@@ -14,7 +14,7 @@ mod translate;
 mod tests;
 
 use paperflow_adapters::{LlmProvider, PaperSearch};
-use paperflow_core::{Paper, Result, Summary};
+use paperflow_core::{OutputLanguage, Paper, Result, Summary};
 
 /// Default page size for the interest feed.
 pub const FEED_DEFAULT_LIMIT: usize = 12;
@@ -56,17 +56,42 @@ impl<A: PaperSearch, L: LlmProvider, O: PaperSearch> App<A, L, O> {
         }
     }
 
-    /// Generate a structured paper summary.
+    /// Generate a structured paper summary in the default language (Chinese).
     pub async fn summarize(&self, paper: &Paper) -> Result<Summary> {
-        self.llm.summarize(paper).await
+        self.summarize_with_language(paper, OutputLanguage::Zh).await
     }
 
-    /// Stream a paper summary: deltas via `on_delta`, structured summary on completion.
-    pub async fn summarize_stream<F>(&self, paper: &Paper, mut on_delta: F) -> Result<Summary>
+    /// Generate a structured paper summary in `language`.
+    pub async fn summarize_with_language(
+        &self,
+        paper: &Paper,
+        language: OutputLanguage,
+    ) -> Result<Summary> {
+        self.llm.summarize(paper, language).await
+    }
+
+    /// Stream a paper summary in the default language (Chinese).
+    pub async fn summarize_stream<F>(&self, paper: &Paper, on_delta: F) -> Result<Summary>
     where
         F: FnMut(String) + Send,
     {
-        self.llm.summarize_stream(paper, &mut on_delta).await
+        self.summarize_stream_with_language(paper, OutputLanguage::Zh, on_delta)
+            .await
+    }
+
+    /// Stream a paper summary in `language`: deltas via `on_delta`, structured summary on completion.
+    pub async fn summarize_stream_with_language<F>(
+        &self,
+        paper: &Paper,
+        language: OutputLanguage,
+        mut on_delta: F,
+    ) -> Result<Summary>
+    where
+        F: FnMut(String) + Send,
+    {
+        self.llm
+            .summarize_stream(paper, language, &mut on_delta)
+            .await
     }
 }
 

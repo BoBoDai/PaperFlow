@@ -1,26 +1,35 @@
-//! LLM 生成的论文摘要
+//! LLM-generated paper summary types.
 
 use serde::{Deserialize, Serialize};
 
-/// 一次 LLM 分析的产物。
+use crate::OutputLanguage;
+
+/// Structured output of a paper summary call.
 ///
-/// 注意：这个类型**只能由校验过的 LLM 输出构造**。见
-/// [`crate::Error::InvalidLlmOutput`]。
+/// Always constructed from validated LLM output (see [`crate::Error::InvalidLlmOutput`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
-    /// 一句话概括
+    /// One-sentence takeaway.
     pub short: String,
-    /// 详细分析
+    /// Detailed analysis.
     pub detailed: String,
-    /// 关键要点
+    /// Key takeaways.
     pub key_points: Vec<String>,
-    /// 生成它的模型 —— 落库时纳入缓存键，换模型自动失效
+    /// Model identifier used as part of the cache key.
     pub model: String,
-    /// prompt 版本 —— 同理，改 prompt 不该复用旧结果
+    /// Prompt version (and language tag) used as part of the cache key.
     pub prompt_version: String,
 }
 
 impl Summary {
-    /// 当前 prompt 版本。改 prompt 时手动 bump，旧缓存自动失效。
+    /// Base prompt version; bump when changing prompt structure.
     pub const PROMPT_VERSION: &'static str = "v1";
+
+    /// Language-isolated prompt version key for caching.
+    pub const fn prompt_version_for(language: OutputLanguage) -> &'static str {
+        match language {
+            OutputLanguage::Zh => Self::PROMPT_VERSION,
+            OutputLanguage::En => "v1-en",
+        }
+    }
 }

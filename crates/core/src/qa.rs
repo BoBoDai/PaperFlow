@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Paper;
+use crate::{OutputLanguage, Paper};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +44,8 @@ pub struct QaRequest {
     pub page: Option<usize>,
     #[serde(default)]
     pub history: Vec<QaTurn>,
+    #[serde(default)]
+    pub language: OutputLanguage,
 }
 
 /// Structurally validated LLM answer.

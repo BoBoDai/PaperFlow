@@ -3,7 +3,10 @@ use crate::TRANSLATE_TEXT_BUDGET;
 use paperflow_core::{Error, TranslateRequest};
 
 fn request(text: &str) -> TranslateRequest {
-    TranslateRequest { text: text.into() }
+    TranslateRequest {
+        text: text.into(),
+        language: paperflow_core::OutputLanguage::Zh,
+    }
 }
 
 #[tokio::test]

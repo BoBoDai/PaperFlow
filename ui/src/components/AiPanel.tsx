@@ -74,7 +74,7 @@ export default function AiPanel({
   getPageText,
   getFullText,
 }: AiPanelProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [tab, setTab] = useState<AiPanelTab>(initialTab);
   const [scope, setScope] = useState<'current_page' | 'full_paper'>(
     'current_page',
@@ -251,6 +251,7 @@ export default function AiPanel({
           context,
           page,
           history,
+          language: locale,
         },
         (delta) => {
           if (requestId !== requestIdRef.current) return;
@@ -318,7 +319,8 @@ export default function AiPanel({
 
     const requestId = ++translateRequestIdRef.current;
     const id = messageId();
-    const cached = translationCache.current.get(text);
+    const cacheKey = `${locale}::${text}`;
+    const cached = translationCache.current.get(cacheKey);
 
     setTab('chat');
     setTranslationBusy(true);
@@ -348,7 +350,7 @@ export default function AiPanel({
 
     try {
       const translation = await translateTextStream(
-        { text },
+        { text, language: locale },
         (delta) => {
           if (requestId !== translateRequestIdRef.current) return;
           setMessages((current) =>
@@ -363,7 +365,7 @@ export default function AiPanel({
       );
 
       if (requestId !== translateRequestIdRef.current) return;
-      translationCache.current.set(text, translation);
+      translationCache.current.set(cacheKey, translation);
       setMessages((current) =>
         current.map((message) =>
           message.id === id

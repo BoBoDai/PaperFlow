@@ -7,10 +7,14 @@ import {
   nextRequestId,
   summarizePaperStream,
 } from '../api/ipc';
+import type { Locale } from '../lib/i18n';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type { Paper, Summary } from '../types';
 
-export function usePaperSummary(onPaperOpened: (paper: Paper) => void) {
+export function usePaperSummary(
+  locale: Locale,
+  onPaperOpened: (paper: Paper) => void,
+) {
   const [selected, setSelected] = useState<Paper | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [summaryBusy, setSummaryBusy] = useState(false);
@@ -21,6 +25,9 @@ export function usePaperSummary(onPaperOpened: (paper: Paper) => void) {
   const summaryTaskIdRef = useRef<string | null>(null);
   const summaryCacheRef = useRef(new Map<string, Summary>());
   const activeModelKeyRef = useRef('');
+  const selectedRef = useRef<Paper | null>(null);
+  selectedRef.current = selected;
+  const lastLocaleRef = useRef<Locale>(locale);
 
   const cancelSummary = useCallback(() => {
     summaryRequestId.current += 1;
@@ -48,15 +55,13 @@ export function usePaperSummary(onPaperOpened: (paper: Paper) => void) {
     setSummaryError(null);
   }, [cancelSummary]);
 
-  const openPaper = useCallback(
-    async (paper: Paper, forceRefresh = false) => {
+  const loadSummaryFor = useCallback(
+    async (paper: Paper, targetLocale: Locale, forceRefresh = false) => {
       cancelSummary();
-      setSelected(paper);
       setSummaryError(null);
       setSummaryStream('');
-      onPaperOpened(paper);
 
-      const cacheKey = `${paper.id}::${activeModelKeyRef.current}`;
+      const cacheKey = `${paper.id}::${activeModelKeyRef.current}::${targetLocale}`;
       const cached = !forceRefresh
         ? summaryCacheRef.current.get(cacheKey)
         : undefined;
@@ -73,7 +78,7 @@ export function usePaperSummary(onPaperOpened: (paper: Paper) => void) {
       // Check persistent SQLite cache before calling the LLM.
       if (!forceRefresh && isTauri()) {
         try {
-          const persisted = await getCachedSummary(paper.id);
+          const persisted = await getCachedSummary(paper.id, targetLocale);
           if (requestId !== summaryRequestId.current) return;
           if (persisted) {
             summaryCacheRef.current.set(cacheKey, persisted);
@@ -98,6 +103,7 @@ export function usePaperSummary(onPaperOpened: (paper: Paper) => void) {
             }
           },
           taskId,
+          targetLocale,
         );
         if (requestId === summaryRequestId.current) {
           summaryCacheRef.current.set(cacheKey, result);
@@ -116,8 +122,27 @@ export function usePaperSummary(onPaperOpened: (paper: Paper) => void) {
         }
       }
     },
-    [cancelSummary, onPaperOpened],
+    [cancelSummary],
   );
+
+  const openPaper = useCallback(
+    async (paper: Paper, forceRefresh = false) => {
+      setSelected(paper);
+      onPaperOpened(paper);
+      await loadSummaryFor(paper, locale, forceRefresh);
+    },
+    [locale, onPaperOpened, loadSummaryFor],
+  );
+
+  // When the user switches UI language while a paper is selected, load the
+  // cached or fresh summary in the newly selected language automatically.
+  useEffect(() => {
+    if (lastLocaleRef.current === locale) return;
+    lastLocaleRef.current = locale;
+    if (selectedRef.current) {
+      void loadSummaryFor(selectedRef.current, locale, false);
+    }
+  }, [locale, loadSummaryFor]);
 
   const setActiveModelKey = useCallback((nextKey: string) => {
     if (nextKey !== activeModelKeyRef.current) {

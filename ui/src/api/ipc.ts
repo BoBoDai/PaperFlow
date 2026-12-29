@@ -15,6 +15,7 @@ import type {
   LlmProbeInput,
   LlmSettingsInput,
   LlmSettingsView,
+  OutputLanguage,
   Paper,
   PaperState,
   ProviderProfileInfo,
@@ -75,6 +76,7 @@ export async function summarizePaperStream(
   paper: Paper,
   onDelta: (delta: string) => void,
   requestId?: string,
+  language: OutputLanguage = 'zh',
 ): Promise<Summary> {
   const channel = new Channel<string>();
   channel.onmessage = onDelta;
@@ -83,6 +85,7 @@ export async function summarizePaperStream(
     paper,
     onEvent: channel,
     requestId: requestId ?? null,
+    language,
   });
 }
 
@@ -205,16 +208,19 @@ export async function listLibrary(
 
 export async function getCachedSummary(
   paperId: string,
+  language: OutputLanguage = 'zh',
 ): Promise<Summary | null> {
-  return invoke<Summary | null>('get_cached_summary', { paperId });
+  return invoke<Summary | null>('get_cached_summary', { paperId, language });
 }
 
 export async function getCachedReview(
   paperId: string,
   context: ReviewContext,
+  language: OutputLanguage = 'zh',
 ): Promise<ReviewResult | null> {
   return invoke<ReviewResult | null>('get_cached_review', {
     paperId,
     context,
+    language,
   });
 }

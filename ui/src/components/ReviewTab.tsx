@@ -116,7 +116,7 @@ export default function ReviewTab({
   getFullText,
   onFollowUp,
 }: ReviewTabProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [review, setReview] = useState<ReviewResult | null>(null);
   const [cacheChecked, setCacheChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -175,7 +175,10 @@ export default function ReviewTab({
         const taskId = nextRequestId('review');
         activeTaskRef.current = taskId;
 
-        const result = await reviewPaper({ paper, context }, taskId);
+        const result = await reviewPaper(
+          { paper, context, language: locale },
+          taskId,
+        );
         if (activeTaskRef.current === taskId) {
           activeTaskRef.current = null;
         }
@@ -191,22 +194,24 @@ export default function ReviewTab({
         }
       }
     },
-    [cancelActive, getFullText, paper],
+    [cancelActive, getFullText, locale, paper, t.reviewNoPdfTextError],
   );
 
-  // Check SQLite review cache first so reopening a paper restores its saved
-  // review for the active model without spending tokens again.
+  // Check SQLite review cache first so reopening a paper or switching language
+  // restores its saved review for the active model and language.
   useEffect(() => {
     let cancelled = false;
     const preferredContext = pdfReady ? 'full_text' : 'abstract';
 
-    getCachedReview(paper.id, preferredContext)
+    getCachedReview(paper.id, preferredContext, locale)
       .then((cached) => {
         if (cancelled) return;
+        const expectedVersion = locale === 'en' ? 'v1-en' : 'v1';
         if (cached) {
           setReview((current) => {
             if (
               current &&
+              current.prompt_version === cached.prompt_version &&
               current.context === 'full_text' &&
               cached.context === 'abstract'
             ) {
@@ -215,6 +220,12 @@ export default function ReviewTab({
             return cached;
           });
           autoStartedRef.current = true;
+        } else {
+          setReview((current) =>
+            current && current.prompt_version !== expectedVersion
+              ? null
+              : current,
+          );
         }
       })
       .catch(() => {
@@ -227,7 +238,7 @@ export default function ReviewTab({
     return () => {
       cancelled = true;
     };
-  }, [paper.id, pdfReady]);
+  }, [paper.id, pdfReady, locale]);
 
   // When opened directly on the review tab, automatically start full-text
   // review once the PDF is ready (or abstract-only review if no PDF exists),

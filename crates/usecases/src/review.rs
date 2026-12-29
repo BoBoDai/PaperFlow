@@ -30,13 +30,26 @@ impl<A: PaperSearch, L: LlmProvider + ReviewProvider, O: PaperSearch> App<A, L, 
             None => (None, ReviewContext::Abstract),
         };
 
+        let language = request.language;
         let (rigor, repro, insight) = tokio::join!(
-            self.llm
-                .review_persona(&request.paper, PersonaId::Rigor, context.as_deref()),
-            self.llm
-                .review_persona(&request.paper, PersonaId::Repro, context.as_deref()),
-            self.llm
-                .review_persona(&request.paper, PersonaId::Insight, context.as_deref()),
+            self.llm.review_persona(
+                &request.paper,
+                PersonaId::Rigor,
+                context.as_deref(),
+                language,
+            ),
+            self.llm.review_persona(
+                &request.paper,
+                PersonaId::Repro,
+                context.as_deref(),
+                language,
+            ),
+            self.llm.review_persona(
+                &request.paper,
+                PersonaId::Insight,
+                context.as_deref(),
+                language,
+            ),
         );
 
         let mut model = String::new();
@@ -68,7 +81,7 @@ impl<A: PaperSearch, L: LlmProvider + ReviewProvider, O: PaperSearch> App<A, L, 
             verdict,
             context: review_context,
             model,
-            prompt_version: ReviewResult::PROMPT_VERSION.into(),
+            prompt_version: ReviewResult::prompt_version_for(language).into(),
         })
     }
 }

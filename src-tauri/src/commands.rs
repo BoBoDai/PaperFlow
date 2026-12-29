@@ -13,8 +13,9 @@ use paperflow_adapters::{
     provider_catalog,
 };
 use paperflow_core::{
-    FeedPage, LibraryFilter, LibraryPaper, Paper, PaperState, QaRequest, QaResponse, ReviewContext,
-    ReviewRequest, ReviewResult, SearchResponse, Source, Summary, TranslateRequest, Translation,
+    FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, Paper, PaperState, QaRequest,
+    QaResponse, ReviewContext, ReviewRequest, ReviewResult, SearchResponse, Source, Summary,
+    TranslateRequest, Translation,
 };
 use tauri::State;
 
@@ -108,15 +109,17 @@ pub async fn summarize_paper_stream(
     paper: Paper,
     on_event: tauri::ipc::Channel<String>,
     request_id: Option<String>,
+    language: Option<OutputLanguage>,
 ) -> IpcResult<Summary> {
     let app = state.app.clone();
     let store = state.store.clone();
     let channel = on_event.clone();
+    let language = language.unwrap_or_default();
 
     run_cancellable(&state.tasks, request_id, async move {
         let paper_id = paper.id.clone();
         let summary = app
-            .summarize_stream(&paper, move |delta| {
+            .summarize_stream_with_language(&paper, language, move |delta| {
                 if let Err(error) = channel.send(delta) {
                     tracing::debug!(%error, "summary stream channel closed");
                 }
@@ -265,11 +268,12 @@ pub fn list_library(
         .map_err(to_ipc)
 }
 
-/// Return a cached summary for the active model and current prompt version.
+/// Return a cached summary for the active model, output language, and prompt version.
 #[tauri::command]
 pub fn get_cached_summary(
     state: State<'_, AppState>,
     paper_id: String,
+    language: Option<OutputLanguage>,
 ) -> IpcResult<Option<Summary>> {
     let model = state
         .settings
@@ -280,18 +284,20 @@ pub fn get_cached_summary(
     if model.trim().is_empty() {
         return Ok(None);
     }
+    let prompt_version = Summary::prompt_version_for(language.unwrap_or_default());
     state
         .store
-        .get_cached_summary(&paper_id, &model, Summary::PROMPT_VERSION)
+        .get_cached_summary(&paper_id, &model, prompt_version)
         .map_err(to_ipc)
 }
 
-/// Return a cached complete review for the active model, context, and prompt version.
+/// Return a cached complete review for the active model, context, language, and prompt version.
 #[tauri::command]
 pub fn get_cached_review(
     state: State<'_, AppState>,
     paper_id: String,
     context: ReviewContext,
+    language: Option<OutputLanguage>,
 ) -> IpcResult<Option<ReviewResult>> {
     let model = state
         .settings
@@ -302,9 +308,10 @@ pub fn get_cached_review(
     if model.trim().is_empty() {
         return Ok(None);
     }
+    let prompt_version = ReviewResult::prompt_version_for(language.unwrap_or_default());
     state
         .store
-        .get_cached_review(&paper_id, context, &model, ReviewResult::PROMPT_VERSION)
+        .get_cached_review(&paper_id, context, &model, prompt_version)
         .map_err(to_ipc)
 }
 

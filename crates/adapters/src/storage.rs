@@ -597,7 +597,50 @@ mod tests {
         store.put_cached_summary("p1", &summary).unwrap();
         assert_eq!(
             store
-                .get_cached_summary("p1", "deepseek-chat", Summary::PROMPT_VERSION)
+                .get_cached_summary(
+                    "p1",
+                    "deepseek-chat",
+                    Summary::prompt_version_for(paperflow_core::OutputLanguage::Zh)
+                )
+                .unwrap(),
+            Some(summary.clone())
+        );
+        // English cache key (`v1-en`) must stay isolated from Chinese (`v1`).
+        assert!(
+            store
+                .get_cached_summary(
+                    "p1",
+                    "deepseek-chat",
+                    Summary::prompt_version_for(paperflow_core::OutputLanguage::En)
+                )
+                .unwrap()
+                .is_none()
+        );
+        let en_summary = Summary {
+            short: "One-sentence summary".into(),
+            detailed: "Detailed English analysis.".into(),
+            key_points: vec!["Point one".into()],
+            model: "deepseek-chat".into(),
+            prompt_version: Summary::prompt_version_for(paperflow_core::OutputLanguage::En).into(),
+        };
+        store.put_cached_summary("p1", &en_summary).unwrap();
+        assert_eq!(
+            store
+                .get_cached_summary(
+                    "p1",
+                    "deepseek-chat",
+                    Summary::prompt_version_for(paperflow_core::OutputLanguage::En)
+                )
+                .unwrap(),
+            Some(en_summary)
+        );
+        assert_eq!(
+            store
+                .get_cached_summary(
+                    "p1",
+                    "deepseek-chat",
+                    Summary::prompt_version_for(paperflow_core::OutputLanguage::Zh)
+                )
                 .unwrap(),
             Some(summary)
         );

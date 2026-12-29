@@ -178,6 +178,8 @@ export interface ConnectionTestResult {
   request_id: string | null;
 }
 
+export type OutputLanguage = 'zh' | 'en';
+
 export type QaScope = 'selection' | 'current_page' | 'full_paper';
 export type QaRole = 'user' | 'assistant';
 
@@ -195,6 +197,7 @@ export interface QaRequest {
   context: string;
   page: number | null;
   history: QaTurn[];
+  language?: OutputLanguage;
 }
 
 /** 对应 `paperflow_core::QaResponse` */
@@ -211,6 +214,7 @@ export interface QaResponse {
 /** 对应 `paperflow_core::TranslateRequest` */
 export interface TranslateRequest {
   text: string;
+  language?: OutputLanguage;
 }
 
 /** 对应 `paperflow_core::Translation` */
@@ -265,4 +269,5 @@ export interface ReviewResult {
 export interface ReviewRequest {
   paper: Paper;
   context?: string | null;
+  language?: OutputLanguage;
 }

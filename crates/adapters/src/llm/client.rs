@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use paperflow_core::{
-    Answer, Error, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary, Translation,
+    Answer, Error, OutputLanguage, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary,
+    Translation,
 };
 
 use super::cli::{cli_suggested_models, cli_test_connection, run_cli_prompt};
@@ -16,7 +17,7 @@ use super::error::{
 };
 use super::parsing::{
     parse_answer, parse_chat_content, parse_keywords, parse_models_response, parse_persona_review,
-    parse_summary_text, parse_translation,
+    parse_summary_text_for, parse_translation,
 };
 use super::profiles::{ThinkingFormat, ThinkingMode};
 use super::prompts::{
@@ -384,14 +385,14 @@ impl LlmProvider for OpenAiCompatibleClient {
             .unwrap_or(false)
     }
 
-    async fn summarize(&self, paper: &Paper) -> Result<Summary> {
+    async fn summarize(&self, paper: &Paper, language: OutputLanguage) -> Result<Summary> {
         let config = self.current_config()?;
-        tracing::info!(id = %paper.id, model = %config.model, "requesting paper summary");
+        tracing::info!(id = %paper.id, model = %config.cache_model_key(), "requesting paper summary");
 
         let content = self
             .chat(
                 &config,
-                summary_messages(paper),
+                summary_messages(paper, language),
                 8192,
                 Duration::from_secs(120),
                 false,
@@ -399,12 +400,13 @@ impl LlmProvider for OpenAiCompatibleClient {
             )
             .await?;
 
-        parse_summary_text(&content, &config.cache_model_key())
+        parse_summary_text_for(&content, &config.cache_model_key(), language)
     }
 
     async fn summarize_stream(
         &self,
         paper: &Paper,
+        language: OutputLanguage,
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Summary> {
         let config = self.current_config()?;
@@ -413,7 +415,7 @@ impl LlmProvider for OpenAiCompatibleClient {
         let content = self
             .stream_chat(
                 &config,
-                summary_messages(paper),
+                summary_messages(paper, language),
                 8192,
                 Duration::from_secs(300),
                 on_delta,
@@ -421,7 +423,7 @@ impl LlmProvider for OpenAiCompatibleClient {
             )
             .await?;
 
-        parse_summary_text(&content, &config.cache_model_key())
+        parse_summary_text_for(&content, &config.cache_model_key(), language)
     }
 
     async fn to_english_keywords(&self, chinese_query: &str) -> Result<String> {
@@ -491,7 +493,7 @@ impl LlmProvider for OpenAiCompatibleClient {
         parse_answer(&content, &config.cache_model_key())
     }
 
-    async fn translate_text(&self, text: &str) -> Result<Translation> {
+    async fn translate_text(&self, text: &str, language: OutputLanguage) -> Result<Translation> {
         let config = self.current_config()?;
         tracing::info!(
             chars = text.chars().count(),
@@ -502,7 +504,7 @@ impl LlmProvider for OpenAiCompatibleClient {
         let content = self
             .chat(
                 &config,
-                translate_messages(text),
+                translate_messages(text, language),
                 8192,
                 Duration::from_secs(180),
                 false,
@@ -516,6 +518,7 @@ impl LlmProvider for OpenAiCompatibleClient {
     async fn translate_text_stream(
         &self,
         text: &str,
+        language: OutputLanguage,
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Translation> {
         let config = self.current_config()?;
@@ -528,7 +531,7 @@ impl LlmProvider for OpenAiCompatibleClient {
         let content = self
             .stream_chat(
                 &config,
-                translate_messages(text),
+                translate_messages(text, language),
                 8192,
                 Duration::from_secs(300),
                 on_delta,
@@ -546,6 +549,7 @@ impl ReviewProvider for OpenAiCompatibleClient {
         paper: &Paper,
         persona: PersonaId,
         context: Option<&str>,
+        language: OutputLanguage,
     ) -> Result<PersonaReview> {
         let config = self.current_config()?;
         tracing::info!(
@@ -558,7 +562,7 @@ impl ReviewProvider for OpenAiCompatibleClient {
         let content = self
             .chat(
                 &config,
-                persona_review_messages(paper, persona, context),
+                persona_review_messages(paper, persona, context, language),
                 16_384,
                 Duration::from_secs(180),
                 true,

@@ -26,6 +26,15 @@ pub use review::{
 pub use summary::Summary;
 pub use translate::{TranslateRequest, Translation};
 
+/// Target output language for LLM-generated summaries, Q&A, reviews, and translations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputLanguage {
+    #[default]
+    Zh,
+    En,
+}
+
 /// True for Han characters in the CJK ranges we translate.
 fn is_cjk_char(c: char) -> bool {
     matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)

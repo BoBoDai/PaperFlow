@@ -1,7 +1,8 @@
 //! Response parsing and structural validation.
 
 use paperflow_core::{
-    Answer, Error, PersonaId, PersonaReview, Result, Stance, Summary, Translation, contains_cjk,
+    Answer, Error, OutputLanguage, PersonaId, PersonaReview, Result, Stance, Summary, Translation,
+    contains_cjk,
 };
 use serde::Deserialize;
 
@@ -141,7 +142,16 @@ pub(crate) fn parse_models_response(
     Ok(models)
 }
 
+#[cfg(test)]
 pub(crate) fn parse_summary_text(content: &str, model: &str) -> Result<Summary> {
+    parse_summary_text_for(content, model, OutputLanguage::Zh)
+}
+
+pub(crate) fn parse_summary_text_for(
+    content: &str,
+    model: &str,
+    language: OutputLanguage,
+) -> Result<Summary> {
     let text = strip_think_block(content).trim();
     if text.is_empty() {
         return Err(Error::InvalidLlmOutput("summary text is empty".into()));
@@ -155,14 +165,30 @@ pub(crate) fn parse_summary_text(content: &str, model: &str) -> Result<Summary> 
     for line in text.lines() {
         let trimmed = line.trim();
 
-        if let Some(rest) = strip_label(trimmed, &["一句话概括", "一句话"]) {
+        if let Some(rest) = strip_label(
+            trimmed,
+            &[
+                "一句话概括",
+                "一句话",
+                "one-sentence summary",
+                "summary",
+            ],
+        ) {
             section = 1;
             if !rest.is_empty() {
                 short = rest.to_string();
             }
             continue;
         }
-        if let Some(rest) = strip_label(trimmed, &["详细分析", "分析"]) {
+        if let Some(rest) = strip_label(
+            trimmed,
+            &[
+                "详细分析",
+                "分析",
+                "detailed analysis",
+                "analysis",
+            ],
+        ) {
             section = 2;
             if !rest.is_empty() {
                 detailed.push_str(rest);
@@ -170,7 +196,16 @@ pub(crate) fn parse_summary_text(content: &str, model: &str) -> Result<Summary> 
             }
             continue;
         }
-        if let Some(rest) = strip_label(trimmed, &["关键要点", "要点"]) {
+        if let Some(rest) = strip_label(
+            trimmed,
+            &[
+                "关键要点",
+                "要点",
+                "key points",
+                "key takeaways",
+                "points",
+            ],
+        ) {
             section = 3;
             let point = rest.trim_start_matches(['-', '•', '*']).trim();
             if !point.is_empty() {
@@ -227,19 +262,30 @@ pub(crate) fn parse_summary_text(content: &str, model: &str) -> Result<Summary> 
         detailed,
         key_points,
         model: model.to_string(),
-        prompt_version: Summary::PROMPT_VERSION.into(),
+        prompt_version: Summary::prompt_version_for(language).into(),
     })
+}
+
+fn strip_prefix_case_insensitive<'a>(haystack: &'a str, prefix: &str) -> Option<&'a str> {
+    if !haystack.is_char_boundary(prefix.len()) {
+        return None;
+    }
+    if haystack[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&haystack[prefix.len()..])
+    } else {
+        None
+    }
 }
 
 fn strip_label<'a>(line: &'a str, labels: &[&str]) -> Option<&'a str> {
     // Allow common Markdown heading/bold/bullet wrappers such as
-    // `### 详细分析：` or `**一句话：**`.
+    // `### 详细分析：` or `**Summary:**`.
     let cleaned = line.trim_start_matches(|c: char| {
         matches!(c, '#' | '*' | '_' | '-' | '•') || c.is_whitespace()
     });
 
     labels.iter().find_map(|label| {
-        let rest = cleaned.strip_prefix(label)?;
+        let rest = strip_prefix_case_insensitive(cleaned, label)?;
         let rest = rest.trim_start_matches(['*', '_']).trim_start();
 
         // Only treat the label as a section header when it stands alone or is

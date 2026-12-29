@@ -315,6 +315,7 @@ fn qa_request() -> QaRequest {
                 content: "上一轮回答".into(),
             },
         ],
+        language: paperflow_core::OutputLanguage::Zh,
     }
 }
 
@@ -740,4 +741,45 @@ fn cli_config_cache_model_key_and_prompt_formatting() {
     assert!(codex_stdin.contains("<system_instructions>"));
     assert!(codex_stdin.contains("Be brief."));
     assert!(codex_stdin.contains("Summarize."));
+}
+
+#[test]
+fn english_summary_prompt_and_parser_isolate_prompt_version() {
+    let paper = qa_request().paper;
+
+    let en_msgs = summary_messages(&paper, paperflow_core::OutputLanguage::En);
+    let en_system = en_msgs[0]["content"].as_str().unwrap();
+    assert!(en_system.contains("academic English"));
+    assert!(en_system.contains("Summary:"));
+    assert!(!en_system.contains("Simplified Chinese"));
+
+    let en_output = "Summary: A fast diffusion sampler.\n\nAnalysis:\nThis paper introduces a cleaner schedule.\n\nKey Points:\n- 2x faster sampling\n- Matches FID baselines";
+    let parsed = parse_summary_text_for(en_output, "gpt-4o-mini", paperflow_core::OutputLanguage::En)
+        .expect("English summary should parse");
+    assert_eq!(parsed.short, "A fast diffusion sampler.");
+    assert_eq!(parsed.detailed, "This paper introduces a cleaner schedule.");
+    assert_eq!(
+        parsed.key_points,
+        vec!["2x faster sampling", "Matches FID baselines"]
+    );
+    assert_eq!(parsed.prompt_version, "v1-en");
+
+    let en_review_msgs = persona_review_messages(
+        &paper,
+        PersonaId::Rigor,
+        None,
+        paperflow_core::OutputLanguage::En,
+    );
+    assert!(
+        en_review_msgs[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("in English")
+    );
+    assert!(
+        !en_review_msgs[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Simplified Chinese")
+    );
 }

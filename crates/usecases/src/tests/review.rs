@@ -20,6 +20,7 @@ async fn reviews_all_three_personas() {
         .review_paper(ReviewRequest {
             paper: source_paper(),
             context: None,
+            language: paperflow_core::OutputLanguage::Zh,
         })
         .await
         .expect("review should succeed");
@@ -48,6 +49,7 @@ async fn abstract_reviews_cap_confidence() {
         .review_paper(ReviewRequest {
             paper: source_paper(),
             context: None,
+            language: paperflow_core::OutputLanguage::Zh,
         })
         .await
         .expect("review should succeed");
@@ -72,6 +74,7 @@ async fn full_text_reviews_keep_confidence() {
         .review_paper(ReviewRequest {
             paper: source_paper(),
             context: Some("a complete paper text".into()),
+            language: paperflow_core::OutputLanguage::Zh,
         })
         .await
         .expect("review should succeed");
@@ -97,6 +100,7 @@ async fn a_failed_persona_is_explicit_and_incomplete() {
         .review_paper(ReviewRequest {
             paper: source_paper(),
             context: None,
+            language: paperflow_core::OutputLanguage::Zh,
         })
         .await
         .expect("review should return partial outcomes");

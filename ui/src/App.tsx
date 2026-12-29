@@ -64,7 +64,7 @@ export default function App() {
     [library.markReadOptimistic],
   );
 
-  const summaryState = usePaperSummary(handlePaperOpened);
+  const summaryState = usePaperSummary(locale, handlePaperOpened);
 
   const handleResetSelection = useCallback(() => {
     summaryState.resetSelection();

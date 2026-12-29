@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use chrono::Utc;
 use paperflow_adapters::{LlmProvider, PaperSearch, ReviewProvider};
 use paperflow_core::{
-    Answer, Error, Paper, PersonaId, PersonaReview, QaRequest, Result, Source, Stance, Summary,
-    Translation,
+    Answer, Error, OutputLanguage, Paper, PersonaId, PersonaReview, QaRequest, Result, Source,
+    Stance, Summary, Translation,
 };
 
 use crate::App;
@@ -263,6 +263,7 @@ impl ReviewProvider for FakeLlm {
         _paper: &Paper,
         persona: PersonaId,
         _context: Option<&str>,
+        _language: OutputLanguage,
     ) -> Result<PersonaReview> {
         self.review_calls.fetch_add(1, Ordering::SeqCst);
 
@@ -289,22 +290,23 @@ impl LlmProvider for FakeLlm {
         self.configured
     }
 
-    async fn summarize(&self, paper: &Paper) -> Result<Summary> {
+    async fn summarize(&self, paper: &Paper, language: OutputLanguage) -> Result<Summary> {
         Ok(Summary {
             short: format!("summary of {}", paper.title),
             detailed: "detailed".into(),
             key_points: vec!["point".into()],
             model: "fake".into(),
-            prompt_version: Summary::PROMPT_VERSION.into(),
+            prompt_version: Summary::prompt_version_for(language).into(),
         })
     }
 
     async fn summarize_stream(
         &self,
         paper: &Paper,
+        language: OutputLanguage,
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Summary> {
-        let summary = self.summarize(paper).await?;
+        let summary = self.summarize(paper, language).await?;
         on_delta(summary.detailed.clone());
         Ok(summary)
     }
@@ -346,7 +348,7 @@ impl LlmProvider for FakeLlm {
         Ok(answer)
     }
 
-    async fn translate_text(&self, _text: &str) -> Result<Translation> {
+    async fn translate_text(&self, _text: &str, _language: OutputLanguage) -> Result<Translation> {
         self.text_translate_calls.fetch_add(1, Ordering::SeqCst);
 
         if self.fail_text_translation {
@@ -364,9 +366,10 @@ impl LlmProvider for FakeLlm {
     async fn translate_text_stream(
         &self,
         text: &str,
+        language: OutputLanguage,
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Translation> {
-        let translation = self.translate_text(text).await?;
+        let translation = self.translate_text(text, language).await?;
         on_delta(translation.text.clone());
         Ok(translation)
     }
