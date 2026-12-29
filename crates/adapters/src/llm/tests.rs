@@ -591,6 +591,14 @@ fn cli_args_disable_tools_and_enforce_sandbox_across_providers() {
     assert!(agy.contains(&"--sandbox".to_string()));
     assert!(agy.windows(2).any(|w| w == ["--model", "gemini-4-neon-high"]));
     assert!(!agy.contains(&"--dangerously-skip-permissions".to_string()));
+    let settings_pos = agy
+        .iter()
+        .position(|arg| arg == "--settings")
+        .expect("agy args must pass --settings");
+    let settings_json = agy.get(settings_pos + 1).map(String::as_str).unwrap_or("");
+    assert!(settings_json.contains("command(*)"));
+    assert!(settings_json.contains("write_file(*)"));
+    assert!(!settings_json.contains("agentMode"));
 }
 
 #[test]

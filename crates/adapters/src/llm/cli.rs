@@ -24,7 +24,7 @@ const MAX_CLI_STDOUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CLI_STDERR_BYTES: usize = 64 * 1024;
 
 const AGY_SAFE_SETTINGS_JSON: &str =
-    r#"{"agentMode":"default","permissions":{"deny":["command(*)","write_file(*)"]}}"#;
+    r#"{"permissions":{"deny":["command(*)","write_file(*)"]}}"#;
 
 const CLI_PURE_TEXT_GUARD: &str = "Important: Do not call any tools, shell commands, web requests, or file operations. Reply directly with text only.";
 
