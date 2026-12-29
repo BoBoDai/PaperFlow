@@ -28,6 +28,23 @@ fn to_ipc(e: paperflow_core::Error) -> String {
     e.to_string()
 }
 
+struct TaskGuard<'a> {
+    tasks: &'a TaskRegistry,
+    id: String,
+    token: u64,
+    abort_handle: tokio::task::AbortHandle,
+    completed: bool,
+}
+
+impl Drop for TaskGuard<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.abort_handle.abort();
+        }
+        self.tasks.remove(&self.id, self.token);
+    }
+}
+
 /// Run a long-lived async command on a spawned task registered under
 /// `request_id` (when provided) so [`cancel_request`] can abort it immediately
 /// and drop the underlying HTTP stream.
@@ -48,15 +65,35 @@ where
     };
 
     let handle = tokio::spawn(future);
-    tasks.register(id.clone(), handle.abort_handle());
+    let abort_handle = handle.abort_handle();
+    let token = tasks.register(id.clone(), abort_handle.clone());
+    let mut guard = TaskGuard {
+        tasks,
+        id,
+        token,
+        abort_handle,
+        completed: false,
+    };
+
     let outcome = handle.await;
-    tasks.remove(&id);
+    guard.completed = true;
 
     match outcome {
         Ok(result) => result,
         Err(join_error) if join_error.is_cancelled() => Err("请求已取消".into()),
         Err(join_error) => Err(format!("任务异常终止: {join_error}")),
     }
+}
+
+async fn run_store<T, F>(f: F) -> IpcResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> paperflow_core::Result<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("存储任务异常终止: {e}"))?
+        .map_err(to_ipc)
 }
 
 /// Abort an in-flight streaming, review, or PDF download command.
@@ -275,88 +312,106 @@ pub async fn review_paper(
 
 /// Toggle bookmark/saved state for a paper in the local SQLite library.
 #[tauri::command]
-pub fn toggle_save_paper(state: State<'_, AppState>, paper: Paper) -> IpcResult<bool> {
-    state.store.toggle_saved(&paper).map_err(to_ipc)
+pub async fn toggle_save_paper(state: State<'_, AppState>, paper: Paper) -> IpcResult<bool> {
+    let store = state.store.clone();
+    run_store(move || store.toggle_saved(&paper)).await
 }
 
 /// Mark a paper as read or unread in the local SQLite library.
 #[tauri::command]
-pub fn set_paper_read(state: State<'_, AppState>, paper: Paper, read: bool) -> IpcResult<()> {
-    state.store.set_read(&paper, read).map_err(to_ipc)
+pub async fn set_paper_read(
+    state: State<'_, AppState>,
+    paper: Paper,
+    read: bool,
+) -> IpcResult<()> {
+    let store = state.store.clone();
+    run_store(move || store.set_read(&paper, read)).await
 }
 
 /// Persist the last visited PDF page for a paper.
 #[tauri::command]
-pub fn set_paper_progress(
+pub async fn set_paper_progress(
     state: State<'_, AppState>,
     paper: Paper,
     page: usize,
 ) -> IpcResult<()> {
-    state.store.set_last_page(&paper, page).map_err(to_ipc)
+    let store = state.store.clone();
+    run_store(move || store.set_last_page(&paper, page)).await
 }
 
 /// Return the last visited PDF page for a paper, if saved.
 #[tauri::command]
-pub fn get_paper_progress(
+pub async fn get_paper_progress(
     state: State<'_, AppState>,
     paper_id: String,
 ) -> IpcResult<Option<usize>> {
-    state.store.get_last_page(&paper_id).map_err(to_ipc)
+    let store = state.store.clone();
+    run_store(move || store.get_last_page(&paper_id)).await
 }
 
 /// List all saved excerpts and notes for a paper, newest first.
 #[tauri::command]
-pub fn list_paper_notes(
+pub async fn list_paper_notes(
     state: State<'_, AppState>,
     paper_id: String,
 ) -> IpcResult<Vec<PaperNote>> {
-    state.store.list_notes(&paper_id).map_err(to_ipc)
+    let store = state.store.clone();
+    run_store(move || store.list_notes(&paper_id)).await
 }
 
 /// Add an excerpt or note to a paper in the local SQLite library.
 #[tauri::command]
-pub fn add_paper_note(
+pub async fn add_paper_note(
     state: State<'_, AppState>,
     paper: Paper,
     page: Option<usize>,
     quote: String,
     note: String,
 ) -> IpcResult<PaperNote> {
-    state
-        .store
-        .add_note(&paper, page, &quote, &note)
-        .map_err(to_ipc)
+    let store = state.store.clone();
+    run_store(move || store.add_note(&paper, page, &quote, &note)).await
 }
 
 /// Delete a saved paper note by ID.
 #[tauri::command]
-pub fn delete_paper_note(state: State<'_, AppState>, note_id: i64) -> IpcResult<()> {
-    state.store.delete_note(note_id).map_err(to_ipc)
+pub async fn delete_paper_note(state: State<'_, AppState>, note_id: i64) -> IpcResult<()> {
+    let store = state.store.clone();
+    run_store(move || store.delete_note(note_id)).await
+}
+
+/// Permanently remove a paper and its notes/caches from the local library.
+#[tauri::command]
+pub async fn delete_library_paper(state: State<'_, AppState>, paper_id: String) -> IpcResult<()> {
+    let store = state.store.clone();
+    run_store(move || store.delete_paper(&paper_id)).await
 }
 
 /// Look up persisted saved/read flags for a list of paper IDs.
 #[tauri::command]
-pub fn get_paper_states(state: State<'_, AppState>, ids: Vec<String>) -> IpcResult<Vec<PaperState>> {
-    state.store.get_states(&ids).map_err(to_ipc)
+pub async fn get_paper_states(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> IpcResult<Vec<PaperState>> {
+    let store = state.store.clone();
+    run_store(move || store.get_states(&ids)).await
 }
 
-/// Browse or FTS5-search the local paper library.
+/// Browse or search the local paper library (titles, abstracts, and notes).
 #[tauri::command]
-pub fn list_library(
+pub async fn list_library(
     state: State<'_, AppState>,
     filter: LibraryFilter,
     query: Option<String>,
     limit: Option<usize>,
 ) -> IpcResult<Vec<LibraryPaper>> {
-    state
-        .store
-        .list_library(filter, query.as_deref(), limit.unwrap_or(100))
-        .map_err(to_ipc)
+    let store = state.store.clone();
+    let limit = limit.unwrap_or(150);
+    run_store(move || store.list_library(filter, query.as_deref(), limit)).await
 }
 
 /// Return a cached summary for the active model, output language, and prompt version.
 #[tauri::command]
-pub fn get_cached_summary(
+pub async fn get_cached_summary(
     state: State<'_, AppState>,
     paper_id: String,
     language: Option<OutputLanguage>,
@@ -371,15 +426,13 @@ pub fn get_cached_summary(
         return Ok(None);
     }
     let prompt_version = Summary::prompt_version_for(language.unwrap_or_default());
-    state
-        .store
-        .get_cached_summary(&paper_id, &model, prompt_version)
-        .map_err(to_ipc)
+    let store = state.store.clone();
+    run_store(move || store.get_cached_summary(&paper_id, &model, prompt_version)).await
 }
 
 /// Return a cached complete review for the active model, context, language, and prompt version.
 #[tauri::command]
-pub fn get_cached_review(
+pub async fn get_cached_review(
     state: State<'_, AppState>,
     paper_id: String,
     context: ReviewContext,
@@ -395,10 +448,8 @@ pub fn get_cached_review(
         return Ok(None);
     }
     let prompt_version = ReviewResult::prompt_version_for(language.unwrap_or_default());
-    state
-        .store
-        .get_cached_review(&paper_id, context, &model, prompt_version)
-        .map_err(to_ipc)
+    let store = state.store.clone();
+    run_store(move || store.get_cached_review(&paper_id, context, &model, prompt_version)).await
 }
 
 struct FixedConfigPageTranslator<'a> {

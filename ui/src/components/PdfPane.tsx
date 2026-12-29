@@ -468,7 +468,7 @@ export default function PdfPane({
               key={mode}
               className={`whitespace-nowrap px-2.5 py-1 text-xs transition-colors ${
                 translation.viewMode === mode
-                  ? 'bg-accent font-medium text-white'
+                  ? 'bg-accent font-medium text-accent-fg'
                   : 'text-fg-dim hover:bg-bg-hover hover:text-fg'
               }`}
               onClick={() => switchViewMode(mode)}

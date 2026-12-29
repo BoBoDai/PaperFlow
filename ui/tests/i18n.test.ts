@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 
 import {
   LOCALE_KEY,
+  detectSystemLocale,
   formatHealthMessage,
   loadLocale,
   messages,
@@ -55,7 +56,10 @@ describe('i18n dictionaries and negative guards', () => {
       en.libraryFilterLabel('saved'),
       en.libraryFilterLabel('read'),
       en.feedSubtitle(2, 'arxiv', '10:00'),
-      en.sourceLabel('arxiv'),
+      en.sourceDisplayName('arxiv'),
+      en.sourceDisplayName('openalex'),
+      en.sourceDisplayName('local'),
+      en.sourceLabel('arXiv'),
       en.summaryMeta('gpt-4o-mini', 'v1'),
       en.pageProgress(2, 10),
       en.pdfSearchMatches(1, 3, 7),
@@ -144,9 +148,26 @@ describe('i18n dictionaries and negative guards', () => {
     }
   });
 
-  it('persists locale safely and localizes relative dates and health strings', () => {
+  it('persists locale safely, detects system locale, and localizes relative dates', () => {
+    assert.equal(detectSystemLocale('zh-CN'), 'zh');
+    assert.equal(detectSystemLocale('zh-Hans-TW'), 'zh');
+    assert.equal(detectSystemLocale('en-US'), 'en');
+    assert.equal(detectSystemLocale('ja-JP'), 'en');
+    assert.equal(detectSystemLocale(undefined), 'zh');
+
     const store = new Map<string, string>();
-    const original = globalThis.localStorage;
+    const originalStorage = globalThis.localStorage;
+    const originalNavDesc = Object.getOwnPropertyDescriptor(
+      globalThis,
+      'navigator',
+    );
+    const setNavLang = (language: string) => {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { language },
+      });
+    };
+
     Object.defineProperty(globalThis, 'localStorage', {
       configurable: true,
       value: {
@@ -156,7 +177,11 @@ describe('i18n dictionaries and negative guards', () => {
     });
 
     try {
+      setNavLang('en-US');
+      assert.equal(loadLocale(), 'en');
+      setNavLang('zh-CN');
       assert.equal(loadLocale(), 'zh');
+
       saveLocale('en');
       assert.equal(store.get(LOCALE_KEY), 'en');
       assert.equal(loadLocale(), 'en');
@@ -166,8 +191,11 @@ describe('i18n dictionaries and negative guards', () => {
     } finally {
       Object.defineProperty(globalThis, 'localStorage', {
         configurable: true,
-        value: original,
+        value: originalStorage,
       });
+      if (originalNavDesc) {
+        Object.defineProperty(globalThis, 'navigator', originalNavDesc);
+      }
     }
 
     const now = Date.parse('2026-04-10T12:00:00Z');

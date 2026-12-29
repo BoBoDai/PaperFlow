@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
   formatReadingNoteMarkdown,
+  suggestedMarkdownFilename,
   yamlString,
 } from '../src/lib/exportMarkdown.ts';
 import { messages } from '../src/lib/i18n.ts';
@@ -134,5 +135,16 @@ describe('exportMarkdown', () => {
     assert.equal(md.includes('## 核心摘要'), false);
     assert.equal(md.includes('## 三视角审稿'), false);
     assert.equal(md.includes('## 摘录与笔记'), false);
+  });
+
+  it('builds safe .md filenames from paper titles and falls back cleanly', () => {
+    assert.equal(
+      suggestedMarkdownFilename(samplePaper),
+      'Flow Matching A Fast Path Across Manifolds.md',
+    );
+    assert.equal(
+      suggestedMarkdownFilename({ ...samplePaper, title: '', id: '' }),
+      'paper-note.md',
+    );
   });
 });

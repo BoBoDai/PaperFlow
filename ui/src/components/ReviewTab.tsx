@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   cancelRequest,
   getCachedReview,
+  isTauri,
   nextRequestId,
   reviewPaper,
 } from '../api/ipc';
@@ -118,19 +119,31 @@ export default function ReviewTab({
 }: ReviewTabProps) {
   const { locale, t } = useI18n();
   const [review, setReview] = useState<ReviewResult | null>(null);
-  const [cacheChecked, setCacheChecked] = useState(false);
+  const [checkedCacheKey, setCheckedCacheKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [extracting, setExtracting] = useState<{
     done: number;
     total: number;
   } | null>(null);
-  const { copiedKey, copy: copyWithFeedback } = useCopyFeedback<'markdown'>();
+  const {
+    copiedKey,
+    errorKey: copyErrorKey,
+    copy: copyWithFeedback,
+  } = useCopyFeedback<'markdown'>();
   const copied = copiedKey === 'markdown';
 
   const requestIdRef = useRef(0);
   const activeTaskRef = useRef<string | null>(null);
   const autoStartedRef = useRef(false);
+
+  const preferredContext = pdfReady ? 'full_text' : 'abstract';
+  const expectedCacheKey = `${paper.id}:${preferredContext}:${locale}`;
+  const cacheReadyForCurrentMode = checkedCacheKey === expectedCacheKey;
+
+  useEffect(() => {
+    autoStartedRef.current = false;
+  }, [paper.id]);
 
   const cancelActive = useCallback(() => {
     requestIdRef.current += 1;
@@ -197,11 +210,16 @@ export default function ReviewTab({
     [cancelActive, getFullText, locale, paper, t.reviewNoPdfTextError],
   );
 
-  // Check SQLite review cache first so reopening a paper or switching language
-  // restores its saved review for the active model and language.
+  // Check SQLite review cache first so reopening a paper, transitioning from
+  // loading -> pdfReady, or switching language restores any saved review before
+  // auto-start can trigger a redundant LLM call.
   useEffect(() => {
     let cancelled = false;
-    const preferredContext = pdfReady ? 'full_text' : 'abstract';
+    const key = `${paper.id}:${preferredContext}:${locale}`;
+    if (!isTauri()) {
+      setCheckedCacheKey(key);
+      return;
+    }
 
     getCachedReview(paper.id, preferredContext, locale)
       .then((cached) => {
@@ -232,22 +250,22 @@ export default function ReviewTab({
         // Cache lookup is best-effort.
       })
       .finally(() => {
-        if (!cancelled) setCacheChecked(true);
+        if (!cancelled) setCheckedCacheKey(key);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [paper.id, pdfReady, locale]);
+  }, [paper.id, preferredContext, locale]);
 
   // When opened directly on the review tab, automatically start full-text
-  // review once the PDF is ready (or abstract-only review if no PDF exists),
-  // unless a cached review was already loaded.
+  // review once the PDF is ready (or abstract-only review if no PDF exists and
+  // an abstract is available), unless a cached review was already loaded.
   useEffect(() => {
     if (
       !active ||
       !autoStart ||
-      !cacheChecked ||
+      !cacheReadyForCurrentMode ||
       autoStartedRef.current ||
       review ||
       busy
@@ -257,17 +275,18 @@ export default function ReviewTab({
     if (pdfReady) {
       autoStartedRef.current = true;
       void runReview('full_text');
-    } else if (!paper.pdf_url || pdfFailed) {
+    } else if ((!paper.pdf_url || pdfFailed) && paper.abstract_text.trim()) {
       autoStartedRef.current = true;
       void runReview('abstract');
     }
   }, [
     active,
     autoStart,
-    cacheChecked,
+    cacheReadyForCurrentMode,
     pdfReady,
     pdfFailed,
     paper.pdf_url,
+    paper.abstract_text,
     review,
     busy,
     runReview,
@@ -305,7 +324,7 @@ export default function ReviewTab({
         <div className="flex flex-wrap items-center gap-1.5">
           {busy ? (
             <button
-              className="rounded-md border border-danger px-2.5 py-1 text-xs text-danger hover:bg-[rgba(255,122,122,0.12)]"
+              className="rounded-md border border-danger px-2.5 py-1 text-xs text-danger hover:bg-danger/12"
               onClick={cancelActive}
             >
               {t.stop}
@@ -314,7 +333,7 @@ export default function ReviewTab({
             <>
               {pdfReady && (
                 <button
-                  className="rounded-md border border-accent bg-accent px-2.5 py-1 text-xs text-white hover:opacity-90"
+                  className="rounded-md border border-accent bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg hover:opacity-90"
                   onClick={() => void runReview('full_text')}
                 >
                   {review?.context === 'full_text'
@@ -324,7 +343,8 @@ export default function ReviewTab({
                       : t.startFullReview}
                 </button>
               )}
-              {(!pdfReady || review?.context === 'abstract') && (
+              {paper.abstract_text.trim() &&
+                (!pdfReady || review?.context === 'abstract') && (
                 <button
                   className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
                   onClick={() => void runReview('abstract')}
@@ -344,6 +364,12 @@ export default function ReviewTab({
           )}
         </div>
       </div>
+
+      {copyErrorKey && (
+        <div className="border-b border-border bg-bg px-4 py-1.5 text-xs text-danger">
+          {t.copyFailed}
+        </div>
+      )}
 
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3.5">
         {busy && (

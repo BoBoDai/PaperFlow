@@ -118,11 +118,13 @@ export default function SettingsPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [networkBusy, setNetworkBusy] = useState(false);
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
 
+  const savedSnapshotRef = useRef<string>('');
   const modelRequests = useRef<Record<string, number>>({});
   const probeRequests = useRef<Record<string, number>>({});
   const providerListRef = useRef<HTMLDivElement | null>(null);
@@ -149,6 +151,7 @@ export default function SettingsPanel({
       setKeyDrafts({});
       setClearKeys({});
       setKeyVisible(false);
+      setConfirmDiscardOpen(false);
       return;
     }
 
@@ -156,12 +159,17 @@ export default function SettingsPanel({
     setBusy(true);
     setError(null);
     setSaved(false);
+    setConfirmDiscardOpen(false);
     setPage('providers');
     setKeyVisible(false);
 
     Promise.all([getLlmSettings(), getLlmProviderCatalog()])
       .then(([loaded, providerCatalog]) => {
         if (cancelled) return;
+        savedSnapshotRef.current = JSON.stringify({
+          active_id: loaded.active_id,
+          providers: loaded.providers,
+        });
         setSettings(loaded);
         setCatalog(providerCatalog);
         setSelectedId(loaded.active_id || loaded.providers[0]?.id || null);
@@ -188,14 +196,44 @@ export default function SettingsPanel({
     setKeyVisible(false);
   }, [selectedId]);
 
+  const isDirty = Boolean(
+    settings &&
+      (JSON.stringify({
+        active_id: settings.active_id,
+        providers: settings.providers,
+      }) !== savedSnapshotRef.current ||
+        Object.values(keyDrafts).some((draft) => draft.trim().length > 0) ||
+        Object.values(clearKeys).some(Boolean)),
+  );
+
+  const requestClose = useCallback(() => {
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    setConfirmDiscardOpen(false);
+    onClose();
+  }, [isDirty, onClose]);
+
+  useEffect(() => {
+    if (!isDirty && confirmDiscardOpen) {
+      setConfirmDiscardOpen(false);
+    }
+  }, [isDirty, confirmDiscardOpen]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape') return;
+      if (confirmDiscardOpen) {
+        setConfirmDiscardOpen(false);
+        return;
+      }
+      requestClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, confirmDiscardOpen, requestClose]);
 
   useEffect(() => {
     if (!open) {
@@ -253,6 +291,7 @@ export default function SettingsPanel({
         if (commit) {
           const from = state.fromIndex;
           const insertAt = state.dropIndex;
+          let orderChanged = false;
           setSettings((current) => {
             if (!current) return current;
             const reordered = reorderList(current.providers, from, insertAt);
@@ -260,9 +299,12 @@ export default function SettingsPanel({
               (item, idx) => item.id !== current.providers[idx]?.id,
             );
             if (!changed) return current;
-            setSaved(false);
+            orderChanged = true;
             return { ...current, providers: reordered };
           });
+          if (orderChanged) {
+            setSaved(false);
+          }
         }
       }
 
@@ -577,12 +619,19 @@ export default function SettingsPanel({
       };
 
       const savedSettings = await saveLlmSettings(input);
+      savedSnapshotRef.current = JSON.stringify({
+        active_id: savedSettings.active_id,
+        providers: savedSettings.providers,
+      });
       setSettings(savedSettings);
-      setSelectedId(
-        savedSettings.active_id || savedSettings.providers[0]?.id || null,
+      setSelectedId((prev) =>
+        prev && savedSettings.providers.some((p) => p.id === prev)
+          ? prev
+          : savedSettings.active_id || savedSettings.providers[0]?.id || null,
       );
       setKeyDrafts({});
       setClearKeys({});
+      setConfirmDiscardOpen(false);
       setSaved(true);
       onSaved(savedSettings);
     } catch (saveError: unknown) {
@@ -603,7 +652,7 @@ export default function SettingsPanel({
   return (
     <div
       className="fixed inset-0 z-10 flex items-center justify-center bg-black/[0.55] p-6"
-      onClick={onClose}
+      onClick={requestClose}
       role="dialog"
       aria-modal="true"
       aria-label={t.settings}
@@ -614,17 +663,49 @@ export default function SettingsPanel({
       >
         <header className="flex items-start justify-between border-b border-border px-[22px] pb-3.5 pt-[18px]">
           <div>
-            <h2 className="m-0 text-[17px]">{t.settings}</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="m-0 text-[17px]">{t.settings}</h2>
+              {isDirty && (
+                <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10.5px] font-medium text-accent">
+                  {t.unsavedBadge}
+                </span>
+              )}
+            </div>
             <p className="mt-1 text-xs text-fg-dim">{t.settingsSubtitle}</p>
           </div>
           <button
             className="rounded-md px-2 py-1 text-base text-fg-dim hover:bg-bg-hover hover:text-fg"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label={t.close}
           >
             ✕
           </button>
         </header>
+
+        {confirmDiscardOpen && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-danger/40 bg-danger/10 px-[22px] py-2.5 text-xs">
+            <span className="text-danger">{t.unsavedChangesConfirm}</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="rounded-md border border-border bg-bg-raised px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-fg"
+                onClick={() => setConfirmDiscardOpen(false)}
+              >
+                {t.keepEditing}
+              </button>
+              <button
+                type="button"
+                className="rounded-md border border-danger px-2.5 py-1 text-xs text-danger hover:bg-danger/15"
+                onClick={() => {
+                  setConfirmDiscardOpen(false);
+                  onClose();
+                }}
+              >
+                {t.discardAndClose}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr]">
           <aside className="flex flex-col gap-1 overflow-y-auto border-r border-border p-3">
@@ -710,7 +791,7 @@ export default function SettingsPanel({
                             : t.unconfiguredBadge}
                       </span>
                       {provider.id === settings.active_id && (
-                        <span className="flex-none rounded-full bg-[rgba(110,168,254,0.16)] px-1.5 py-px text-[10px] text-accent">
+                        <span className="flex-none rounded-full bg-accent/15 px-1.5 py-px text-[10px] text-accent">
                           {t.activeBadge}
                         </span>
                       )}
@@ -901,7 +982,7 @@ export default function SettingsPanel({
                     <div
                       className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 ${
                         selected.id === settings.active_id
-                          ? 'border-accent/45 bg-[rgba(110,168,254,0.10)]'
+                          ? 'border-accent/45 bg-accent/10'
                           : 'border-border bg-bg'
                       }`}
                     >
@@ -911,7 +992,7 @@ export default function SettingsPanel({
                             {selected.name || t.unnamedProvider}
                           </span>
                           {selected.id === settings.active_id && (
-                            <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-white">
+                            <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-fg">
                               {t.activeNowPill}
                             </span>
                           )}
@@ -925,7 +1006,7 @@ export default function SettingsPanel({
                       {selected.id !== settings.active_id && (
                         <button
                           type="button"
-                          className="shrink-0 rounded-lg border border-accent bg-accent px-4 py-2 text-[13px] font-semibold text-white shadow-[0_2px_10px_rgba(110,168,254,0.35)] transition-opacity hover:opacity-90"
+                          className="shrink-0 rounded-lg border border-accent bg-accent px-4 py-2 text-[13px] font-semibold text-accent-fg transition-opacity hover:opacity-90"
                           onClick={setActive}
                         >
                           {t.setActivePrimaryBtn}
@@ -1285,7 +1366,7 @@ export default function SettingsPanel({
 
                 <div className="mt-1.5 flex items-center justify-end gap-2">
                   <button
-                    className="rounded-md border border-[rgba(255,122,122,0.45)] px-3.5 py-1.5 text-[12.5px] text-danger hover:bg-[rgba(255,122,122,0.12)] disabled:opacity-45"
+                    className="rounded-md border border-danger/45 px-3.5 py-1.5 text-[12.5px] text-danger hover:bg-danger/12 disabled:opacity-45"
                     onClick={() => removeProvider(selected.id)}
                     disabled={settings.providers.length <= 1}
                   >
@@ -1314,13 +1395,13 @@ export default function SettingsPanel({
           <div className="flex gap-2">
             <button
               className="rounded-md border border-border bg-transparent px-4 py-[7px] text-fg-dim"
-              onClick={onClose}
+              onClick={requestClose}
             >
               {t.close}
             </button>
             {page === 'providers' && (
               <button
-                className="rounded-md border border-accent bg-accent px-4 py-[7px] text-white disabled:opacity-45"
+                className="rounded-md border border-accent bg-accent px-4 py-[7px] font-medium text-accent-fg disabled:opacity-45"
                 onClick={() => void submit()}
                 disabled={busy || !settings || settings.providers.length === 0}
               >

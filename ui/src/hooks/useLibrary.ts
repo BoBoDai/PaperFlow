@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
+  deleteLibraryPaper,
   getPaperStates,
   isTauri,
   listLibrary,
@@ -70,7 +71,7 @@ export function useLibrary(isLibraryView: boolean) {
             next[row.paper.id] = {
               is_saved: row.is_saved,
               is_read: row.is_read,
-              last_page: next[row.paper.id]?.last_page ?? null,
+              last_page: row.last_page ?? next[row.paper.id]?.last_page ?? null,
             };
           }
           return next;
@@ -90,9 +91,15 @@ export function useLibrary(isLibraryView: boolean) {
 
   useEffect(() => {
     if (!isLibraryView) return;
+    // Load immediately on initial entry or empty query to avoid an empty flash;
+    // debounce only while the user is actively typing a search filter.
+    if (!libraryQuery.trim()) {
+      void loadLibrary(libraryFilter, libraryQuery);
+      return;
+    }
     const timer = window.setTimeout(() => {
       void loadLibrary(libraryFilter, libraryQuery);
-    }, 120);
+    }, 150);
     return () => window.clearTimeout(timer);
   }, [isLibraryView, libraryFilter, libraryQuery, loadLibrary]);
 
@@ -167,6 +174,25 @@ export function useLibrary(isLibraryView: boolean) {
     [isLibraryView, libraryFilter, libraryQuery, loadLibrary],
   );
 
+  const removePaper = useCallback(async (paperId: string): Promise<boolean> => {
+    if (!isTauri()) return false;
+    try {
+      await deleteLibraryPaper(paperId);
+      setLibraryPapers((current) =>
+        current.filter((row) => row.paper.id !== paperId),
+      );
+      setPaperStates((current) => {
+        if (!(paperId in current)) return current;
+        const next = { ...current };
+        delete next[paperId];
+        return next;
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   return {
     paperStates,
     libraryFilter,
@@ -181,5 +207,6 @@ export function useLibrary(isLibraryView: boolean) {
     recordLastPage,
     toggleSave,
     toggleRead,
+    removePaper,
   };
 }

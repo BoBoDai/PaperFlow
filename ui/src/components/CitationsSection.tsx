@@ -172,9 +172,13 @@ export default function CitationsSection({
                     )}
                   </div>
                   <p className="mt-1 mb-0 text-[11.5px] text-fg-dim">
-                    {item.paper.authors.slice(0, 2).join(', ')}
-                    {item.paper.authors.length > 2 && t.etAl}
-                    {' · '}
+                    {item.paper.authors.length > 0 && (
+                      <>
+                        {item.paper.authors.slice(0, 2).join(', ')}
+                        {item.paper.authors.length > 2 && t.etAl}
+                        {' · '}
+                      </>
+                    )}
                     {item.paper.published.slice(0, 4)}
                     {item.paper.venue ? ` · ${item.paper.venue}` : ''}
                   </p>

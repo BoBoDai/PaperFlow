@@ -3,6 +3,7 @@ import type {
   PersonaId,
   ProviderProfileId,
   ReviewVerdict,
+  Source,
   Stance,
   ThinkingMode,
   TrendingPeriod,
@@ -14,14 +15,21 @@ export type Locale = 'zh' | 'en';
 
 export const LOCALE_KEY = 'paperflow.locale.v1';
 
+export function detectSystemLocale(lang?: string | null): Locale {
+  if (!lang) return 'zh';
+  return /^zh\b/i.test(lang) ? 'zh' : 'en';
+}
+
 export function loadLocale(): Locale {
   try {
     const raw = localStorage.getItem(LOCALE_KEY);
     if (raw === 'en' || raw === 'zh') return raw;
   } catch {
-    // Storage may be unavailable; fall back to default Chinese.
+    // Storage may be unavailable; fall back to system language detection.
   }
-  return 'zh';
+  const navLang =
+    typeof navigator !== 'undefined' ? navigator.language : undefined;
+  return detectSystemLocale(navLang);
 }
 
 export function saveLocale(locale: Locale): void {
@@ -123,6 +131,7 @@ export interface Messages {
   etAl: string;
   readBadge: string;
   selectPaperPrompt: string;
+  sourceDisplayName: (source: Source) => string;
   sourceLabel: (source: string) => string;
   startReading: string;
   reviewPerspective: string;
@@ -136,6 +145,11 @@ export interface Messages {
   copyBibtex: string;
   copiedMarkdown: string;
   exportMarkdown: string;
+  saveMarkdownFile: string;
+  savedMarkdownFile: string;
+  copyFailed: string;
+  removeFromLibrary: string;
+  notesSectionHeading: string;
   lastReadPage: (page: number) => string;
   mdSummaryHeading: string;
   mdDetailedHeading: string;
@@ -145,10 +159,12 @@ export interface Messages {
   mdBibtexHeading: string;
   mdPageLabel: (page: number) => string;
   noPdfAvailable: string;
+  localPdfNoAbstractHint: string;
   abstractHeading: string;
   llmAnalysisHeading: string;
   stop: string;
   reanalyze: string;
+  generateSummary: string;
   analyzing: string;
   openSettings: string;
   summaryMeta: (model: string, promptVersion: string) => string;
@@ -378,6 +394,10 @@ export interface Messages {
   deleteProviderBtn: string;
   networkFooterHint: string;
   savedNotice: string;
+  unsavedBadge: string;
+  unsavedChangesConfirm: string;
+  discardAndClose: string;
+  keepEditing: string;
   cliFooterHint: string;
   httpFooterHint: string;
   saving: string;
@@ -465,6 +485,8 @@ const zh: Messages = {
   etAl: ' 等',
   readBadge: '已读',
   selectPaperPrompt: '选一篇论文查看分析。',
+  sourceDisplayName: (source) =>
+    source === 'arxiv' ? 'arXiv' : source === 'openalex' ? 'OpenAlex' : '本地 PDF',
   sourceLabel: (source) => `来源 ${source}`,
   startReading: '开始阅读',
   reviewPerspective: '审稿视角',
@@ -477,7 +499,12 @@ const zh: Messages = {
   copiedBibtex: '已复制 BibTeX',
   copyBibtex: '复制 BibTeX',
   copiedMarkdown: '已复制 MD',
-  exportMarkdown: '导出 MD',
+  exportMarkdown: '复制 MD',
+  saveMarkdownFile: '下载 .md',
+  savedMarkdownFile: '已导出 .md',
+  copyFailed: '复制失败，请手动选中复制',
+  removeFromLibrary: '从论文库移除',
+  notesSectionHeading: '摘录与笔记',
   lastReadPage: (page) => `上次读到第 ${page} 页`,
   mdSummaryHeading: '核心摘要',
   mdDetailedHeading: '详细分析',
@@ -487,10 +514,13 @@ const zh: Messages = {
   mdBibtexHeading: 'BibTeX 引用',
   mdPageLabel: (page) => `第 ${page} 页`,
   noPdfAvailable: '该论文没有可用的 PDF 链接。',
+  localPdfNoAbstractHint:
+    '本地 PDF 无元数据摘要，可直接打开阅读器进行全文问答、三视角审稿或原版翻译。',
   abstractHeading: '摘要',
   llmAnalysisHeading: 'LLM 分析',
   stop: '停止',
   reanalyze: '重新分析',
+  generateSummary: '生成分析',
   analyzing: '分析中…',
   openSettings: '去设置',
   summaryMeta: (model, promptVersion) => `模型 ${model} · prompt ${promptVersion}`,
@@ -782,6 +812,10 @@ const zh: Messages = {
   deleteProviderBtn: '删除此服务商',
   networkFooterHint: '网络设置修改后立即生效。',
   savedNotice: '已保存',
+  unsavedBadge: '未保存',
+  unsavedChangesConfirm: '有尚未保存的配置更改，确定放弃并关闭吗？',
+  discardAndClose: '放弃并关闭',
+  keepEditing: '继续编辑',
   cliFooterHint: '本地 CLI 复用本机登录态，默认禁用工具调用。',
   httpFooterHint: 'API key 保存在本机 credentials.json，不会写入日志。',
   saving: '保存中',
@@ -872,6 +906,8 @@ const en: Messages = {
   etAl: ' et al.',
   readBadge: 'Read',
   selectPaperPrompt: 'Select a paper to inspect its analysis.',
+  sourceDisplayName: (source) =>
+    source === 'arxiv' ? 'arXiv' : source === 'openalex' ? 'OpenAlex' : 'Local PDF',
   sourceLabel: (source) => `Source: ${source}`,
   startReading: 'Read PDF',
   reviewPerspective: 'Critical Review',
@@ -884,7 +920,12 @@ const en: Messages = {
   copiedBibtex: 'BibTeX copied',
   copyBibtex: 'Copy BibTeX',
   copiedMarkdown: 'MD copied',
-  exportMarkdown: 'Export MD',
+  exportMarkdown: 'Copy MD',
+  saveMarkdownFile: 'Save .md',
+  savedMarkdownFile: 'Saved .md',
+  copyFailed: 'Copy failed — select text manually',
+  removeFromLibrary: 'Remove from library',
+  notesSectionHeading: 'Excerpts & Notes',
   lastReadPage: (page) => `Last read p. ${page}`,
   mdSummaryHeading: 'Summary',
   mdDetailedHeading: 'Detailed Analysis',
@@ -894,10 +935,13 @@ const en: Messages = {
   mdBibtexHeading: 'BibTeX',
   mdPageLabel: (page) => `Page ${page}`,
   noPdfAvailable: 'No PDF link is available for this paper.',
+  localPdfNoAbstractHint:
+    'Local PDFs have no metadata abstract. Open the reader for full-text Q&A, review, or translation.',
   abstractHeading: 'Abstract',
   llmAnalysisHeading: 'LLM Analysis',
   stop: 'Stop',
   reanalyze: 'Re-analyze',
+  generateSummary: 'Generate summary',
   analyzing: 'Analyzing…',
   openSettings: 'Settings',
   summaryMeta: (model, promptVersion) => `Model ${model} · prompt ${promptVersion}`,
@@ -1230,6 +1274,11 @@ const en: Messages = {
   deleteProviderBtn: 'Delete provider',
   networkFooterHint: 'Network changes take effect immediately.',
   savedNotice: 'Saved',
+  unsavedBadge: 'Unsaved',
+  unsavedChangesConfirm:
+    'You have unsaved configuration changes. Discard them and close?',
+  discardAndClose: 'Discard & close',
+  keepEditing: 'Keep editing',
   cliFooterHint:
     'Local CLI reuses your local login with tool execution restricted.',
   httpFooterHint:

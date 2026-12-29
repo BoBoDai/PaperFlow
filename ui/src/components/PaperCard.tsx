@@ -92,14 +92,18 @@ export default function PaperCard({
           </div>
         )}
       <p className="m-0 text-xs text-fg-dim">
-        {paper.authors.slice(0, 3).join(', ')}
-        {paper.authors.length > 3 && t.etAl}
-        {' · '}
+        {paper.authors.length > 0 && (
+          <>
+            {paper.authors.slice(0, 3).join(', ')}
+            {paper.authors.length > 3 && t.etAl}
+            {' · '}
+          </>
+        )}
         <span title={paper.published.slice(0, 10)}>
           {formatRelativeDate(paper.published, Date.now(), locale)}
         </span>
         {' · '}
-        {paper.source}
+        {t.sourceDisplayName(paper.source)}
         {isRead && ` · ${t.readBadge}`}
       </p>
       <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-fg-dim">

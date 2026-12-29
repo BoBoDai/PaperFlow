@@ -191,13 +191,25 @@ export async function reviewPaper(
 const pdfRequests = new Map<string, Promise<ArrayBuffer>>();
 
 /**
- * Download a PDF via Rust with in-flight deduplication.
+ * Download a PDF via Rust.
  *
- * Each caller receives an independent copy (`slice(0)`) so transferring the
- * underlying ArrayBuffer to a PDF.js Web Worker cannot detach another
- * concurrent caller's buffer.
+ * When `requestId` is supplied, the download runs as an independently
+ * cancellable task (so closing the reader aborts the HTTP stream) and returns
+ * the fresh ArrayBuffer directly without an extra copy. Without `requestId`,
+ * concurrent downloads of the same URL share one in-flight request and each
+ * caller receives an independent `slice(0)` copy.
  */
-export async function downloadPdf(url: string): Promise<ArrayBuffer> {
+export async function downloadPdf(
+  url: string,
+  requestId?: string,
+): Promise<ArrayBuffer> {
+  if (requestId) {
+    return invoke<ArrayBuffer>('download_pdf', {
+      url,
+      requestId,
+    });
+  }
+
   let shared = pdfRequests.get(url);
   if (!shared) {
     shared = invoke<ArrayBuffer>('download_pdf', {
@@ -262,6 +274,10 @@ export async function listLibrary(
   limit = 100,
 ): Promise<LibraryPaper[]> {
   return invoke<LibraryPaper[]>('list_library', { filter, query, limit });
+}
+
+export async function deleteLibraryPaper(paperId: string): Promise<void> {
+  return invoke<void>('delete_library_paper', { paperId });
 }
 
 export async function getCachedSummary(

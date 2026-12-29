@@ -70,6 +70,7 @@ export interface LibraryPaper {
   paper: Paper;
   is_saved: boolean;
   is_read: boolean;
+  last_page?: number | null;
   /** RFC3339 */
   updated_at: string;
 }

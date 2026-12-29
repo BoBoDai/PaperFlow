@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Arxiv,
+    /// Keep wire format `"openalex"` (matching `Source::as_str()` and TS types),
+    /// while still accepting legacy `"open_alex"` persisted in existing SQLite rows.
+    #[serde(rename = "openalex", alias = "open_alex")]
     OpenAlex,
     Local,
 }
@@ -96,6 +99,8 @@ pub struct LibraryPaper {
     pub paper: Paper,
     pub is_saved: bool,
     pub is_read: bool,
+    #[serde(default)]
+    pub last_page: Option<usize>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -213,5 +218,22 @@ mod tests {
             mk("Self-Supervised Pre-Training").dedup_key(),
             mk("Self Supervised Pre Training").dedup_key()
         );
+    }
+
+    #[test]
+    fn source_serializes_openalex_wire_name_and_accepts_legacy_alias() {
+        assert_eq!(
+            serde_json::to_string(&Source::OpenAlex).unwrap(),
+            "\"openalex\""
+        );
+        assert_eq!(
+            serde_json::from_str::<Source>("\"openalex\"").unwrap(),
+            Source::OpenAlex
+        );
+        assert_eq!(
+            serde_json::from_str::<Source>("\"open_alex\"").unwrap(),
+            Source::OpenAlex
+        );
+        assert_eq!(serde_json::to_string(&Source::Local).unwrap(), "\"local\"");
     }
 }

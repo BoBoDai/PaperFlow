@@ -36,6 +36,7 @@ pub trait PaperStore: Send + Sync {
         note: &str,
     ) -> Result<PaperNote>;
     fn delete_note(&self, note_id: i64) -> Result<()>;
+    fn delete_paper(&self, paper_id: &str) -> Result<()>;
     fn get_cached_summary(
         &self,
         paper_id: &str,
@@ -232,23 +233,27 @@ impl SqlitePaperStore {
     }
 
     /// Persist the last visited PDF page for `paper` and mark it as read.
+    ///
+    /// Fast path updates `last_page` in place when the paper already exists,
+    /// avoiding JSON re-serialization and FTS5 table scans on every page scroll.
     pub fn set_last_page(&self, paper: &Paper, page: usize) -> Result<()> {
         if page == 0 {
             return Ok(());
         }
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let is_saved = conn
-            .query_row(
-                "SELECT is_saved FROM papers WHERE id = ?1",
-                params![paper.id],
-                |row| row.get::<_, i64>(0),
+        let now = Utc::now().to_rfc3339();
+        let updated = conn
+            .execute(
+                "UPDATE papers SET is_read = 1, last_page = ?2, updated_at = ?3 WHERE id = ?1",
+                params![paper.id, page as i64, now],
             )
-            .optional()
-            .map_err(|e| Error::Storage(format!("failed to query paper saved state: {e}")))?
-            .unwrap_or(0)
-            != 0;
+            .map_err(|e| Error::Storage(format!("failed to persist reading progress: {e}")))?;
 
-        upsert_paper_locked(&conn, paper, is_saved, true)?;
+        if updated > 0 {
+            return Ok(());
+        }
+
+        upsert_paper_locked(&conn, paper, false, true)?;
         conn.execute(
             "UPDATE papers SET last_page = ?2 WHERE id = ?1",
             params![paper.id, page as i64],
@@ -371,6 +376,32 @@ impl SqlitePaperStore {
         Ok(())
     }
 
+    /// Permanently remove a paper and its associated notes and caches from the local library.
+    pub fn delete_paper(&self, paper_id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| Error::Storage(format!("failed to begin delete transaction: {e}")))?;
+        tx.execute("DELETE FROM papers WHERE id = ?1", params![paper_id])
+            .map_err(|e| Error::Storage(format!("failed to delete paper: {e}")))?;
+        tx.execute("DELETE FROM papers_fts WHERE id = ?1", params![paper_id])
+            .map_err(|e| Error::Storage(format!("failed to delete FTS row: {e}")))?;
+        tx.execute("DELETE FROM notes WHERE paper_id = ?1", params![paper_id])
+            .map_err(|e| Error::Storage(format!("failed to delete paper notes: {e}")))?;
+        tx.execute("DELETE FROM summaries WHERE paper_id = ?1", params![paper_id])
+            .map_err(|e| Error::Storage(format!("failed to delete paper summaries: {e}")))?;
+        tx.execute("DELETE FROM reviews WHERE paper_id = ?1", params![paper_id])
+            .map_err(|e| Error::Storage(format!("failed to delete paper reviews: {e}")))?;
+        tx.execute(
+            "DELETE FROM page_translations WHERE paper_id = ?1",
+            params![paper_id],
+        )
+        .map_err(|e| Error::Storage(format!("failed to delete paper translations: {e}")))?;
+        tx.commit()
+            .map_err(|e| Error::Storage(format!("failed to commit delete transaction: {e}")))?;
+        Ok(())
+    }
+
     /// Fetch persisted saved/read flags and reading progress for a batch of paper IDs.
     pub fn get_states(&self, ids: &[String]) -> Result<Vec<PaperState>> {
         if ids.is_empty() {
@@ -425,33 +456,85 @@ impl SqlitePaperStore {
         };
 
         let raw_query = query.map(str::trim).unwrap_or_default();
-        if let Some(fts_query) = build_fts_query(raw_query) {
-            let sql = format!(
-                "SELECT p.paper_json, p.is_saved, p.is_read, p.updated_at
-                 FROM papers p
-                 JOIN papers_fts f ON f.id = p.id
-                 WHERE {filter_clause} AND papers_fts MATCH ?1
-                 ORDER BY bm25(papers_fts), p.updated_at DESC
-                 LIMIT ?2"
-            );
-            let mut stmt = conn
-                .prepare(&sql)
-                .map_err(|e| Error::Storage(format!("failed to prepare FTS query: {e}")))?;
-            let rows = stmt
-                .query_map(params![fts_query, limit], row_to_library_paper)
-                .map_err(|e| Error::Storage(format!("failed to execute FTS query: {e}")))?;
+        if !raw_query.is_empty() {
+            let like_pattern = format!("%{}%", escape_like(raw_query));
+            let fts_query = build_fts_query(raw_query);
 
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(
-                    row.map_err(|e| Error::Storage(format!("failed to decode library row: {e}")))?,
+            // Combine FTS5 title/abstract search with LIKE substring matching
+            // across titles, abstracts, and saved notes so both CJK substrings
+            // and user notes are searchable.
+            let (sql, out) = if let Some(fts) = fts_query {
+                let sql = format!(
+                    "SELECT p.paper_json, p.is_saved, p.is_read, p.last_page, p.updated_at
+                     FROM papers p
+                     WHERE {filter_clause} AND (
+                         p.id IN (SELECT id FROM papers_fts WHERE papers_fts MATCH ?1)
+                         OR p.title LIKE ?2 ESCAPE '\\'
+                         OR p.abstract_text LIKE ?2 ESCAPE '\\'
+                         OR EXISTS (
+                             SELECT 1 FROM notes n
+                             WHERE n.paper_id = p.id
+                               AND (n.quote LIKE ?2 ESCAPE '\\' OR n.note LIKE ?2 ESCAPE '\\')
+                         )
+                     )
+                     ORDER BY p.updated_at DESC
+                     LIMIT ?3"
                 );
-            }
+                let mut stmt = conn
+                    .prepare(&sql)
+                    .map_err(|e| Error::Storage(format!("failed to prepare library search: {e}")))?;
+                let rows = stmt
+                    .query_map(params![fts, like_pattern, limit], row_to_library_paper)
+                    .map_err(|e| Error::Storage(format!("failed to execute library search: {e}")))?;
+                let mut out = Vec::new();
+                for row in rows {
+                    match row {
+                        Ok(item) => out.push(item),
+                        Err(error) => {
+                            tracing::warn!(%error, "skipping corrupt library row");
+                        }
+                    }
+                }
+                (sql, out)
+            } else {
+                let sql = format!(
+                    "SELECT p.paper_json, p.is_saved, p.is_read, p.last_page, p.updated_at
+                     FROM papers p
+                     WHERE {filter_clause} AND (
+                         p.title LIKE ?1 ESCAPE '\\'
+                         OR p.abstract_text LIKE ?1 ESCAPE '\\'
+                         OR EXISTS (
+                             SELECT 1 FROM notes n
+                             WHERE n.paper_id = p.id
+                               AND (n.quote LIKE ?1 ESCAPE '\\' OR n.note LIKE ?1 ESCAPE '\\')
+                         )
+                     )
+                     ORDER BY p.updated_at DESC
+                     LIMIT ?2"
+                );
+                let mut stmt = conn
+                    .prepare(&sql)
+                    .map_err(|e| Error::Storage(format!("failed to prepare library search: {e}")))?;
+                let rows = stmt
+                    .query_map(params![like_pattern, limit], row_to_library_paper)
+                    .map_err(|e| Error::Storage(format!("failed to execute library search: {e}")))?;
+                let mut out = Vec::new();
+                for row in rows {
+                    match row {
+                        Ok(item) => out.push(item),
+                        Err(error) => {
+                            tracing::warn!(%error, "skipping corrupt library row");
+                        }
+                    }
+                }
+                (sql, out)
+            };
+            let _ = sql;
             return Ok(out);
         }
 
         let sql = format!(
-            "SELECT p.paper_json, p.is_saved, p.is_read, p.updated_at
+            "SELECT p.paper_json, p.is_saved, p.is_read, p.last_page, p.updated_at
              FROM papers p
              WHERE {filter_clause}
              ORDER BY p.updated_at DESC
@@ -466,9 +549,12 @@ impl SqlitePaperStore {
 
         let mut out = Vec::new();
         for row in rows {
-            out.push(
-                row.map_err(|e| Error::Storage(format!("failed to decode library row: {e}")))?,
-            );
+            match row {
+                Ok(item) => out.push(item),
+                Err(error) => {
+                    tracing::warn!(%error, "skipping corrupt library row");
+                }
+            }
         }
         Ok(out)
     }
@@ -732,6 +818,10 @@ impl PaperStore for SqlitePaperStore {
         Self::delete_note(self, note_id)
     }
 
+    fn delete_paper(&self, paper_id: &str) -> Result<()> {
+        Self::delete_paper(self, paper_id)
+    }
+
     fn get_cached_summary(
         &self,
         paper_id: &str,
@@ -792,7 +882,11 @@ fn upsert_paper_locked(
         .map_err(|e| Error::Storage(format!("failed to serialize paper: {e}")))?;
     let now = Utc::now().to_rfc3339();
 
-    conn.execute(
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::Storage(format!("failed to begin upsert transaction: {e}")))?;
+
+    tx.execute(
         "INSERT INTO papers (id, paper_json, title, abstract_text, is_saved, is_read, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET
@@ -814,13 +908,16 @@ fn upsert_paper_locked(
     )
     .map_err(|e| Error::Storage(format!("failed to upsert paper: {e}")))?;
 
-    conn.execute("DELETE FROM papers_fts WHERE id = ?1", params![paper.id])
+    tx.execute("DELETE FROM papers_fts WHERE id = ?1", params![paper.id])
         .map_err(|e| Error::Storage(format!("failed to refresh FTS row: {e}")))?;
-    conn.execute(
+    tx.execute(
         "INSERT INTO papers_fts (id, title, abstract_text) VALUES (?1, ?2, ?3)",
         params![paper.id, paper.title, paper.abstract_text],
     )
     .map_err(|e| Error::Storage(format!("failed to index paper in FTS5: {e}")))?;
+
+    tx.commit()
+        .map_err(|e| Error::Storage(format!("failed to commit upsert transaction: {e}")))?;
 
     Ok(())
 }
@@ -829,7 +926,8 @@ fn row_to_library_paper(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryPape
     let json: String = row.get(0)?;
     let is_saved = row.get::<_, i64>(1)? != 0;
     let is_read = row.get::<_, i64>(2)? != 0;
-    let updated_raw: String = row.get(3)?;
+    let last_page_raw: Option<i64> = row.get(3)?;
+    let updated_raw: String = row.get(4)?;
 
     let paper: Paper = serde_json::from_str(&json).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -842,8 +940,25 @@ fn row_to_library_paper(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryPape
         paper,
         is_saved,
         is_read,
+        last_page: last_page_raw
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|v| *v > 0),
         updated_at,
     })
+}
+
+fn escape_like(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 fn review_context_key(context: ReviewContext) -> &'static str {
@@ -1216,5 +1331,87 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn list_library_searches_cjk_and_notes_and_returns_last_page() {
+        let store = SqlitePaperStore::open_in_memory().expect("store should open");
+        let p1 = sample_paper(
+            "2502.11111",
+            "Diffusion Policies for Manipulation",
+            "Visuomotor diffusion policy abstract.",
+        );
+        let p2 = sample_paper(
+            "2502.22222",
+            "Reinforcement Learning with Human Feedback",
+            "Alignment reward modeling abstract.",
+        );
+
+        store.toggle_saved(&p1).unwrap();
+        store.set_last_page(&p1, 9).unwrap();
+        store
+            .add_note(&p1, Some(4), "Table 3 ablation", "关键消融实验证明 100% 提升")
+            .unwrap();
+        store.toggle_saved(&p2).unwrap();
+
+        // Fast-path set_last_page updates page and preserves saved state.
+        store.set_last_page(&p1, 11).unwrap();
+        assert_eq!(store.get_last_page(&p1.id).unwrap(), Some(11));
+
+        let all = store.list_library(LibraryFilter::All, None, 20).unwrap();
+        let entry1 = all.iter().find(|item| item.paper.id == p1.id).unwrap();
+        assert_eq!(entry1.last_page, Some(11));
+        assert!(entry1.is_saved);
+
+        // CJK substring match inside user notes must find the paper.
+        let cjk_hits = store
+            .list_library(LibraryFilter::All, Some("消融实验"), 20)
+            .unwrap();
+        assert_eq!(cjk_hits.len(), 1);
+        assert_eq!(cjk_hits[0].paper.id, p1.id);
+
+        // Literal `%` in query must not act as an unescaped SQL wildcard matching p2.
+        let pct_hits = store
+            .list_library(LibraryFilter::All, Some("100%"), 20)
+            .unwrap();
+        assert_eq!(pct_hits.len(), 1);
+        assert_eq!(pct_hits[0].paper.id, p1.id);
+    }
+
+    #[test]
+    fn delete_paper_removes_record_notes_and_caches() {
+        let store = SqlitePaperStore::open_in_memory().expect("store should open");
+        let p1 = sample_paper("local:zombie-123", "Old Draft PDF", "");
+        store.set_read(&p1, true).unwrap();
+        store.add_note(&p1, Some(2), "quote", "note").unwrap();
+        store
+            .put_cached_summary(
+                &p1.id,
+                &paperflow_core::Summary {
+                    short: "s".into(),
+                    detailed: "d".into(),
+                    key_points: vec!["k".into()],
+                    model: "m".into(),
+                    prompt_version: "v1".into(),
+                },
+            )
+            .unwrap();
+
+        store.delete_paper(&p1.id).unwrap();
+
+        assert!(
+            store
+                .list_library(LibraryFilter::All, None, 20)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(store.list_notes(&p1.id).unwrap().is_empty());
+        assert!(
+            store
+                .get_cached_summary(&p1.id, "m", "v1")
+                .unwrap()
+                .is_none()
+        );
+        assert!(store.get_states(&[p1.id]).unwrap().is_empty());
     }
 }

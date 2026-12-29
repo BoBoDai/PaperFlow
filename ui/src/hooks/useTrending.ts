@@ -37,6 +37,8 @@ export function useTrending(
       if (!forceRefresh) {
         const cached = cacheRef.current.get(cacheKey);
         if (cached) {
+          // Invalidate any slower in-flight request from another source/period.
+          requestIdRef.current += 1;
           setItems(cached.papers);
           setWindowLabel(cached.window_label || null);
           setError(null);
@@ -47,6 +49,10 @@ export function useTrending(
       }
 
       const requestId = ++requestIdRef.current;
+      if (!forceRefresh) {
+        setItems([]);
+        setWindowLabel(null);
+      }
       setLoading(true);
       setError(null);
       try {

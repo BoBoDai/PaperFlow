@@ -192,3 +192,37 @@ export function formatReadingNoteMarkdown({
 
   return `${sections.join('\n\n')}\n`;
 }
+
+/** Build a filesystem-safe `.md` filename derived from a paper's title or ID. */
+export function suggestedMarkdownFilename(paper: Paper): string {
+  const raw = (paper.title || paper.id || 'paper-note')
+    .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const base = raw
+    .slice(0, 72)
+    .replace(/[. ]+$/g, '')
+    .trim();
+  return `${base || 'paper-note'}.md`;
+}
+
+/** Trigger a client-side file download for plain-text/Markdown exports. */
+export function downloadTextFile(filename: string, content: string): boolean {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') {
+    return false;
+  }
+  try {
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}

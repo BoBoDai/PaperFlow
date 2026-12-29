@@ -9,7 +9,11 @@ import {
 } from '../api/ipc';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../hooks/useI18n';
-import { formatReadingNoteMarkdown } from '../lib/exportMarkdown';
+import {
+  downloadTextFile,
+  formatReadingNoteMarkdown,
+  suggestedMarkdownFilename,
+} from '../lib/exportMarkdown';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type { Paper, PaperNote, Summary } from '../types';
 
@@ -42,7 +46,8 @@ export default function NotesTab({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noteText, setNoteText] = useState('');
-  const { copiedKey, copy } = useCopyFeedback<'export'>();
+  const [savedFileFeedback, setSavedFileFeedback] = useState(false);
+  const { copiedKey, errorKey: copyErrorKey, copy } = useCopyFeedback<'export'>();
 
   const loadNotes = useCallback(async () => {
     if (!isTauri()) return;
@@ -101,7 +106,7 @@ export default function NotesTab({
     }
   };
 
-  const handleExportMarkdown = async () => {
+  const buildMarkdownExport = async () => {
     let review = null;
     if (isTauri()) {
       try {
@@ -112,14 +117,26 @@ export default function NotesTab({
         // Cached review is optional when exporting reading notes.
       }
     }
-    const markdown = formatReadingNoteMarkdown({
+    return formatReadingNoteMarkdown({
       paper,
       summary,
       review,
       notes,
       t,
     });
+  };
+
+  const handleExportMarkdown = async () => {
+    const markdown = await buildMarkdownExport();
     await copy('export', markdown);
+  };
+
+  const handleSaveMarkdownFile = async () => {
+    const markdown = await buildMarkdownExport();
+    if (downloadTextFile(suggestedMarkdownFilename(paper), markdown)) {
+      setSavedFileFeedback(true);
+      window.setTimeout(() => setSavedFileFeedback(false), 1800);
+    }
   };
 
   if (!active) return null;
@@ -130,13 +147,26 @@ export default function NotesTab({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
         <span className="text-xs text-fg-dim">{t.notesCount(notes.length)}</span>
-        <button
-          className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
-          onClick={() => void handleExportMarkdown()}
-        >
-          {copiedKey === 'export' ? t.copiedMarkdown : t.notesExportBtn}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+            onClick={() => void handleExportMarkdown()}
+          >
+            {copiedKey === 'export' ? t.copiedMarkdown : t.notesExportBtn}
+          </button>
+          <button
+            className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+            onClick={() => void handleSaveMarkdownFile()}
+          >
+            {savedFileFeedback ? t.savedMarkdownFile : t.saveMarkdownFile}
+          </button>
+        </div>
       </div>
+      {copyErrorKey && (
+        <div className="border-b border-border bg-bg px-4 py-1.5 text-xs text-danger">
+          {t.copyFailed}
+        </div>
+      )}
 
       <div className="border-b border-border px-3.5 py-3">
         {draftQuote.trim() && (
@@ -179,7 +209,7 @@ export default function NotesTab({
             {effectivePage ? t.notesAttachPage(effectivePage) : ''}
           </span>
           <button
-            className="rounded-md border border-accent bg-accent px-3.5 py-1 text-xs text-white disabled:opacity-45"
+            className="rounded-md border border-accent bg-accent px-3.5 py-1 text-xs font-medium text-accent-fg disabled:opacity-45"
             disabled={!canSave || saving || !isTauri()}
             onClick={() => void handleSave()}
           >

@@ -61,6 +61,13 @@ export function usePaperSummary(
       setSummaryError(null);
       setSummaryStream('');
 
+      // Local PDFs imported without metadata have no abstract to summarize.
+      if (paper.source === 'local' && !paper.abstract_text.trim()) {
+        setSummary(null);
+        setSummaryBusy(false);
+        return;
+      }
+
       const cacheKey = `${paper.id}::${activeModelKeyRef.current}::${targetLocale}`;
       const cached = !forceRefresh
         ? summaryCacheRef.current.get(cacheKey)
@@ -134,6 +141,15 @@ export function usePaperSummary(
     [locale, onPaperOpened, loadSummaryFor],
   );
 
+  /** Re-run summary in place without firing `onPaperOpened` (e.g. inside ReaderView). */
+  const retrySummary = useCallback(
+    async (paper: Paper) => {
+      setSelected(paper);
+      await loadSummaryFor(paper, locale, true);
+    },
+    [locale, loadSummaryFor],
+  );
+
   // When the user switches UI language while a paper is selected, load the
   // cached or fresh summary in the newly selected language automatically.
   useEffect(() => {
@@ -158,6 +174,7 @@ export function usePaperSummary(
     summaryStream,
     summaryError,
     openPaper,
+    retrySummary,
     cancelSummary,
     resetSelection,
     setActiveModelKey,

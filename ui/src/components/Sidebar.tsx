@@ -101,7 +101,7 @@ export default function Sidebar({
               {interest}
             </button>
             <button
-              className="h-[22px] w-[22px] flex-none rounded-md text-[13px] text-fg-dim opacity-0 transition-opacity hover:bg-[rgba(255,122,122,0.12)] hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
+              className="h-[22px] w-[22px] flex-none rounded-md text-[13px] text-fg-dim opacity-0 transition-opacity hover:bg-danger/12 hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
               onClick={() => onRemoveInterest(interest)}
               aria-label={t.removeInterestAria(interest)}
             >

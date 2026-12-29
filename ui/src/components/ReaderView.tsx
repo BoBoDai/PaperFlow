@@ -9,9 +9,11 @@ import {
 
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
+  cancelRequest,
   downloadPdf,
   getPaperProgress,
   isTauri,
+  nextRequestId,
   setPaperProgress,
 } from '../api/ipc';
 import { useI18n } from '../hooks/useI18n';
@@ -25,6 +27,7 @@ import PdfPane, { type PdfJumpRequest } from './PdfPane';
 interface ReaderViewProps {
   paper: Paper;
   initialTab?: AiPanelTab;
+  initialPage?: number | null;
   initialPdfBuffer?: ArrayBuffer | null;
   summary: Summary | null;
   summaryStream: string;
@@ -106,6 +109,7 @@ function flattenOutline(
 export default function ReaderView({
   paper,
   initialTab = 'chat',
+  initialPage = null,
   initialPdfBuffer = null,
   summary,
   summaryStream,
@@ -142,11 +146,19 @@ export default function ReaderView({
   const fullTextRef = useRef<string | null>(null);
   const fullTextPromiseRef = useRef<Promise<string> | null>(null);
   const progressLoadedRef = useRef(false);
+  const lastPersistedPageRef = useRef<number | null>(null);
+  const latestPageRef = useRef(1);
+  latestPageRef.current = page;
+  const paperRef = useRef(paper);
+  paperRef.current = paper;
+  const onProgressSavedRef = useRef(onProgressSaved);
+  onProgressSavedRef.current = onProgressSaved;
 
   useEffect(() => {
     let cancelled = false;
     let loaded: PDFDocumentProxy | null = null;
     let loadingTask: ReturnType<typeof pdfjs.getDocument> | null = null;
+    let downloadTaskId: string | null = null;
 
     setStatus('loading');
     setLoadError(null);
@@ -162,6 +174,7 @@ export default function ReaderView({
     fullTextRef.current = null;
     fullTextPromiseRef.current = null;
     progressLoadedRef.current = false;
+    lastPersistedPageRef.current = null;
 
     void (async () => {
       try {
@@ -174,14 +187,16 @@ export default function ReaderView({
             throw new Error(t.noPdfUrlError);
           }
 
-          const raw = (await downloadPdf(paper.pdf_url)) as
+          downloadTaskId = nextRequestId('pdf');
+          const raw = (await downloadPdf(paper.pdf_url, downloadTaskId)) as
             | ArrayBuffer
             | number[];
+          downloadTaskId = null;
           if (cancelled) return;
 
           data =
             raw instanceof ArrayBuffer
-              ? new Uint8Array(raw.slice(0))
+              ? new Uint8Array(raw)
               : Uint8Array.from(raw);
         }
 
@@ -196,8 +211,14 @@ export default function ReaderView({
           return;
         }
 
-        let initialPage = 1;
-        if (isTauri()) {
+        let startPage = 1;
+        if (
+          initialPage != null &&
+          initialPage >= 1 &&
+          initialPage <= loaded.numPages
+        ) {
+          startPage = initialPage;
+        } else if (isTauri()) {
           try {
             const savedPage = await getPaperProgress(paper.id);
             if (
@@ -206,7 +227,8 @@ export default function ReaderView({
               savedPage >= 1 &&
               savedPage <= loaded.numPages
             ) {
-              initialPage = savedPage;
+              startPage = savedPage;
+              lastPersistedPageRef.current = savedPage;
             }
           } catch {
             // Reading progress restoration is best-effort.
@@ -216,10 +238,10 @@ export default function ReaderView({
 
         setDoc(loaded);
         setNumPages(loaded.numPages);
-        setPage(initialPage);
-        if (initialPage > 1) {
+        setPage(startPage);
+        if (startPage > 1) {
           jumpSeqRef.current += 1;
-          setJumpRequest({ page: initialPage, seq: jumpSeqRef.current });
+          setJumpRequest({ page: startPage, seq: jumpSeqRef.current });
         }
         progressLoadedRef.current = true;
         setStatus('ready');
@@ -244,14 +266,19 @@ export default function ReaderView({
 
     return () => {
       cancelled = true;
+      if (downloadTaskId) {
+        void cancelRequest(downloadTaskId);
+        downloadTaskId = null;
+      }
       void loadingTask?.destroy();
     };
-  }, [paper.id, paper.pdf_url, initialPdfBuffer, reloadToken]);
+  }, [paper.id, paper.pdf_url, initialPdfBuffer, initialPage, reloadToken]);
 
   useEffect(() => {
     if (status !== 'ready' || !progressLoadedRef.current || !isTauri()) return;
     if (page < 1) return;
     const timer = window.setTimeout(() => {
+      lastPersistedPageRef.current = page;
       void setPaperProgress(paper, page)
         .then(() => {
           onProgressSaved?.(paper.id, page);
@@ -262,6 +289,25 @@ export default function ReaderView({
     }, 350);
     return () => window.clearTimeout(timer);
   }, [paper, page, status, onProgressSaved]);
+
+  // Flush the latest page immediately on unmount so closing the reader right
+  // after scrolling never drops the last read page.
+  useEffect(() => {
+    return () => {
+      if (!progressLoadedRef.current || !isTauri()) return;
+      const finalPage = latestPageRef.current;
+      if (finalPage < 1 || finalPage === lastPersistedPageRef.current) return;
+      const currentPaper = paperRef.current;
+      lastPersistedPageRef.current = finalPage;
+      void setPaperProgress(currentPaper, finalPage)
+        .then(() => {
+          onProgressSavedRef.current?.(currentPaper.id, finalPage);
+        })
+        .catch(() => {
+          // Best-effort flush on close.
+        });
+    };
+  }, []);
 
   const clearSelection = useCallback(() => {
     setSelectionText('');

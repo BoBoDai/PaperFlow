@@ -152,9 +152,20 @@ export function useFeed({
   }, [view, feedKey, activeInterests, fetchFeedPage, onResetSelection]);
 
   const loadMore = useCallback(() => {
-    if (view !== 'feed' || feedLoading || !feedHasMore) return;
+    if (view !== 'feed' || feedLoading || !feedHasMore || feedError) return;
     void fetchFeedPage(activeInterests, feedOffset, false);
-  }, [view, feedLoading, feedHasMore, activeInterests, feedOffset, fetchFeedPage]);
+  }, [
+    view,
+    feedLoading,
+    feedHasMore,
+    feedError,
+    activeInterests,
+    feedOffset,
+    fetchFeedPage,
+  ]);
+
+  const loadMoreRef = useRef(loadMore);
+  loadMoreRef.current = loadMore;
 
   useEffect(() => {
     if (view !== 'feed') return;
@@ -164,7 +175,7 @@ export function useFeed({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          loadMore();
+          loadMoreRef.current();
         }
       },
       { rootMargin: '240px' },
@@ -172,7 +183,7 @@ export function useFeed({
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [view, loadMore, feedPapers.length]);
+  }, [view, feedPapers.length]);
 
   const addInterest = useCallback(() => {
     const value = interestDraft.trim();
@@ -217,13 +228,14 @@ export function useFeed({
       setSearchBusy(true);
       setSearchError(null);
       setSubmittedQuery(q);
-      setSearchLimit(limit);
       if (!preserveSelection) {
+        setSearchLimit(limit);
         setEffectiveQuery(null);
       }
       try {
         const response = await searchPapers(q, limit);
         if (reqId !== searchRequestId.current) return;
+        setSearchLimit(limit);
         setSearchResults(response.papers);
         syncStates(response.papers);
         setEffectiveQuery(response.query);

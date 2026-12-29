@@ -170,6 +170,7 @@ pub fn run() {
             commands::list_paper_notes,
             commands::add_paper_note,
             commands::delete_paper_note,
+            commands::delete_library_paper,
             commands::get_paper_states,
             commands::list_library,
             commands::get_cached_summary,

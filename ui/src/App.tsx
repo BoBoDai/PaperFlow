@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ChangeEvent,
 } from 'react';
@@ -64,7 +65,12 @@ export default function App() {
   const [view, setView] = useState<AppView>('feed');
   const [readerOpen, setReaderOpen] = useState(false);
   const [readerInitialTab, setReaderInitialTab] = useState<AiPanelTab>('chat');
+  const [readerInitialPage, setReaderInitialPage] = useState<number | null>(
+    null,
+  );
   const [paperTrail, setPaperTrail] = useState<Paper[]>([]);
+  const paperTrailRef = useRef<Paper[]>([]);
+  paperTrailRef.current = paperTrail;
 
   const [localPdf, setLocalPdf] = useState<{
     paper: Paper;
@@ -106,15 +112,26 @@ export default function App() {
   );
 
   const goBackPaper = useCallback(() => {
-    setPaperTrail((trail) => {
-      if (trail.length === 0) return trail;
-      const previous = trail[trail.length - 1];
-      if (previous) {
-        void summaryState.openPaper(previous);
-      }
-      return trail.slice(0, -1);
-    });
+    const trail = paperTrailRef.current;
+    if (trail.length === 0) return;
+    const previous = trail[trail.length - 1];
+    setPaperTrail(trail.slice(0, -1));
+    if (previous) {
+      void summaryState.openPaper(previous);
+    }
   }, [summaryState.openPaper]);
+
+  const handleRemoveFromLibrary = useCallback(
+    async (paper: Paper) => {
+      const removed = await library.removePaper(paper.id);
+      if (removed && summaryState.selected?.id === paper.id) {
+        if (view === 'library' || paper.source === 'local') {
+          summaryState.resetSelection();
+        }
+      }
+    },
+    [library.removePaper, summaryState.selected, summaryState.resetSelection, view],
+  );
 
   const handleResetSelection = useCallback(() => {
     setPaperTrail([]);
@@ -305,7 +322,7 @@ export default function App() {
                   spellCheck={false}
                 />
                 <button
-                  className="rounded-lg border border-accent bg-accent px-4 py-2 font-medium text-white disabled:opacity-45"
+                  className="rounded-lg border border-accent bg-accent px-4 py-2 font-medium text-accent-fg disabled:opacity-45"
                   onClick={() => void feed.runSearch()}
                   disabled={feed.searchBusy || !feed.query.trim()}
                 >
@@ -504,7 +521,7 @@ export default function App() {
                       <div className="mx-2 mb-2 flex items-center justify-between gap-2 rounded-lg border border-danger px-3 py-2 text-[12.5px] text-danger">
                         <span>{trending.error}</span>
                         <button
-                          className="rounded-md border border-danger px-3 py-1 text-xs text-danger hover:bg-[rgba(255,122,122,0.12)]"
+                          className="rounded-md border border-danger px-3 py-1 text-xs text-danger hover:bg-danger/12"
                           onClick={trending.refresh}
                         >
                           {t.retry}
@@ -578,7 +595,7 @@ export default function App() {
                       <div className="mx-2 mb-2 flex items-center justify-between gap-2 rounded-lg border border-danger px-3 py-2 text-[12.5px] text-danger">
                         <span>{feed.feedError}</span>
                         <button
-                          className="rounded-md border border-danger px-3 py-1 text-xs text-danger hover:bg-[rgba(255,122,122,0.12)]"
+                          className="rounded-md border border-danger px-3 py-1 text-xs text-danger hover:bg-danger/12"
                           onClick={() =>
                             void feed.fetchFeedPage(
                               feed.activeInterests,
@@ -659,15 +676,25 @@ export default function App() {
                 canGoBack={paperTrail.length > 0}
                 onGoBack={goBackPaper}
                 onSelectRelatedPaper={openRelatedPaper}
-                onOpenReader={(tab) => {
+                onOpenReader={(tab, page) => {
                   setReaderInitialTab(tab);
+                  setReaderInitialPage(page ?? null);
                   setReaderOpen(true);
                 }}
                 onToggleSave={(paper) => void library.toggleSave(paper)}
                 onToggleRead={(paper) => void library.toggleRead(paper)}
+                onRemoveFromLibrary={
+                  summaryState.selected &&
+                  (view === 'library' ||
+                    summaryState.selected.source === 'local' ||
+                    library.paperStates[summaryState.selected.id]?.is_saved ||
+                    library.paperStates[summaryState.selected.id]?.is_read)
+                    ? (paper) => void handleRemoveFromLibrary(paper)
+                    : undefined
+                }
                 onCancelSummary={summaryState.cancelSummary}
                 onRetrySummary={(paper) =>
-                  void summaryState.openPaper(paper, true)
+                  void summaryState.retrySummary(paper)
                 }
                 onOpenSettings={() => setSettingsOpen(true)}
               />
@@ -688,26 +715,30 @@ export default function App() {
             active ? `${active.id}:${active.model}` : '',
           );
           if (summaryState.selected && summaryState.summaryError) {
-            void summaryState.openPaper(summaryState.selected, true);
+            void summaryState.retrySummary(summaryState.selected);
           }
         }}
       />
 
       {readerOpen && summaryState.selected && (
         <ReaderView
-          key={`${summaryState.selected.id}-${readerInitialTab}`}
+          key={`${summaryState.selected.id}-${readerInitialTab}-${readerInitialPage ?? 'saved'}`}
           paper={summaryState.selected}
           initialTab={readerInitialTab}
+          initialPage={readerInitialPage}
           summary={summaryState.summary}
           summaryStream={summaryState.summaryStream}
           summaryBusy={summaryState.summaryBusy}
           summaryError={summaryState.summaryError}
           onRetrySummary={() =>
             summaryState.selected &&
-            void summaryState.openPaper(summaryState.selected, true)
+            void summaryState.retrySummary(summaryState.selected)
           }
           onProgressSaved={library.recordLastPage}
-          onClose={() => setReaderOpen(false)}
+          onClose={() => {
+            setReaderOpen(false);
+            setReaderInitialPage(null);
+          }}
         />
       )}
 
