@@ -14,8 +14,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use paperflow_adapters::{
-    ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient, PaperStore, PdfFetcher,
-    SqlitePaperStore,
+    ArxivHttpClient, HuggingFaceDailyClient, OpenAiCompatibleClient, OpenAlexHttpClient,
+    PaperStore, PdfFetcher, SqlitePaperStore,
 };
 use paperflow_usecases::App;
 use settings::SettingsManager;
@@ -28,6 +28,7 @@ static LOG_FILE: OnceLock<Mutex<File>> = OnceLock::new();
 /// Shared IPC application state.
 pub struct AppState {
     pub app: Arc<App<ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient>>,
+    pub huggingface: Arc<HuggingFaceDailyClient>,
     pub settings: SettingsManager,
     pub pdf: Arc<PdfFetcher>,
     pub store: Arc<dyn PaperStore>,
@@ -109,8 +110,10 @@ pub fn run() {
 
             let arxiv = ArxivHttpClient::new().map_err(|e| e.to_string())?;
             let openalex = OpenAlexHttpClient::new().map_err(|e| e.to_string())?;
+            let huggingface = HuggingFaceDailyClient::new().map_err(|e| e.to_string())?;
             arxiv.set_direct(settings.academic_direct());
             openalex.set_direct(settings.academic_direct());
+            huggingface.set_direct(settings.academic_direct());
 
             let data_dir = app
                 .path()
@@ -131,6 +134,7 @@ pub fn run() {
 
             app.manage(AppState {
                 app: Arc::new(App::new(arxiv, llm, openalex)),
+                huggingface: Arc::new(huggingface),
                 settings,
                 pdf,
                 store,
@@ -142,6 +146,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::search_papers,
             commands::browse_feed,
+            commands::fetch_trending_papers,
+            commands::fetch_paper_citations,
             commands::summarize_paper_stream,
             commands::health,
             commands::get_llm_settings,

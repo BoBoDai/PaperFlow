@@ -74,6 +74,42 @@ export interface LibraryPaper {
   updated_at: string;
 }
 
+export type TrendingPeriod = 'day' | 'week' | 'month';
+export type TrendingSource = 'hugging_face' | 'open_alex';
+
+/** 对应 `paperflow_core::TrendingPaper` */
+export interface TrendingPaper {
+  paper: Paper;
+  upvotes?: number | null;
+  github_repo?: string | null;
+  github_stars?: number | null;
+  cited_by_count?: number | null;
+  highlight?: string | null;
+}
+
+/** 对应 `paperflow_core::TrendingResponse` */
+export interface TrendingResponse {
+  source: TrendingSource;
+  period: TrendingPeriod;
+  window_label: string;
+  papers: TrendingPaper[];
+}
+
+/** 对应 `paperflow_core::RelatedPaper` */
+export interface RelatedPaper {
+  paper: Paper;
+  cited_by_count?: number | null;
+}
+
+/** 对应 `paperflow_core::CitationGraph` */
+export interface CitationGraph {
+  openalex_id?: string | null;
+  cited_by_count?: number | null;
+  references_total: number;
+  references: RelatedPaper[];
+  citations: RelatedPaper[];
+}
+
 export type ProviderProfileId =
   | 'deepseek'
   | 'openai'

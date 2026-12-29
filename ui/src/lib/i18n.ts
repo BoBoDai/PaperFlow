@@ -5,6 +5,8 @@ import type {
   ReviewVerdict,
   Stance,
   ThinkingMode,
+  TrendingPeriod,
+  TrendingSource,
 } from '../types';
 import type { ThemeMode } from './theme';
 
@@ -48,6 +50,7 @@ export interface Messages {
   settings: string;
   switchLanguageTooltip: string;
   navFeed: string;
+  navTrending: string;
   navSearch: string;
   navLibrary: string;
   interestsHeading: string;
@@ -91,6 +94,29 @@ export interface Messages {
   feedLoading: string;
   loadMore: string;
   noMoreItems: string;
+
+  // Trending board & citation graph
+  trendingPeriodLabel: (period: TrendingPeriod) => string;
+  trendingSourceLabel: (source: TrendingSource) => string;
+  trendingSubtitle: (count: number, windowLabel: string | null) => string;
+  trendingLoading: string;
+  trendingEmpty: string;
+  trendingUpvotesTitle: string;
+  trendingStarsTitle: string;
+  trendingCitationsTitle: string;
+  citationsHeading: string;
+  loadCitations: string;
+  loadingCitations: string;
+  citationsSummaryMeta: (
+    citedBy: number | null | undefined,
+    refsTotal: number,
+  ) => string;
+  citingPapersTab: (count: number) => string;
+  referencedPapersTab: (count: number) => string;
+  citationsNotIndexed: string;
+  citationsEmptyList: string;
+  citationsIdleHint: string;
+  backToPreviousPaper: string;
 
   // Paper card & detail panel
   savedBadge: string;
@@ -350,6 +376,7 @@ const zh: Messages = {
   settings: '设置',
   switchLanguageTooltip: 'Switch to English',
   navFeed: '推荐',
+  navTrending: '热榜',
   navSearch: '搜索',
   navLibrary: '论文库',
   interestsHeading: '兴趣',
@@ -392,6 +419,31 @@ const zh: Messages = {
   feedLoading: '正在加载推荐…',
   loadMore: '加载更多',
   noMoreItems: '没有更多了',
+
+  trendingPeriodLabel: (period) =>
+    period === 'day' ? '今日最佳' : period === 'week' ? '本周最佳' : '本月最佳',
+  trendingSourceLabel: (source) =>
+    source === 'hugging_face' ? 'HF 社区热榜' : 'OpenAlex 高引',
+  trendingSubtitle: (count, windowLabel) =>
+    `${count} 篇热门论文${windowLabel ? ` · ${windowLabel}` : ''}`,
+  trendingLoading: '正在加载热门论文…',
+  trendingEmpty: '该时间窗口暂无热门论文，可切换周期或来源。',
+  trendingUpvotesTitle: 'Hugging Face 社区点赞',
+  trendingStarsTitle: 'GitHub Star 数',
+  trendingCitationsTitle: 'OpenAlex 被引次数',
+  citationsHeading: '引用脉络',
+  loadCitations: '加载引用脉络',
+  loadingCitations: '正在检索引用关系…',
+  citationsSummaryMeta: (citedBy, refsTotal) =>
+    `被引 ${citedBy ?? 0} 次 · 参考文献 ${refsTotal} 篇`,
+  citingPapersTab: (count) => `施引文献 (${count})`,
+  referencedPapersTab: (count) => `参考文献 (${count})`,
+  citationsNotIndexed:
+    'OpenAlex 尚未收录该论文的引用信息（新发表论文通常需要数天索引）。',
+  citationsEmptyList: '暂无该方向的关联文献。',
+  citationsIdleHint:
+    '按需从 OpenAlex 拉取该论文的前置参考文献与后续高引施引文献。',
+  backToPreviousPaper: '← 返回上一篇',
 
   savedBadge: '已收藏',
   etAl: ' 等',
@@ -712,6 +764,7 @@ const en: Messages = {
   settings: 'Settings',
   switchLanguageTooltip: '切换为中文',
   navFeed: 'Feed',
+  navTrending: 'Top',
   navSearch: 'Search',
   navLibrary: 'Library',
   interestsHeading: 'Interests',
@@ -757,6 +810,31 @@ const en: Messages = {
   feedLoading: 'Loading feed…',
   loadMore: 'Load more',
   noMoreItems: 'No more papers',
+
+  trendingPeriodLabel: (period) =>
+    period === 'day' ? 'Daily' : period === 'week' ? 'Weekly' : 'Monthly',
+  trendingSourceLabel: (source) =>
+    source === 'hugging_face' ? 'HF Daily' : 'OpenAlex Cited',
+  trendingSubtitle: (count, windowLabel) =>
+    `${count} top papers${windowLabel ? ` · ${windowLabel}` : ''}`,
+  trendingLoading: 'Loading top papers…',
+  trendingEmpty: 'No trending papers in this window. Try another period or source.',
+  trendingUpvotesTitle: 'Hugging Face upvotes',
+  trendingStarsTitle: 'GitHub stars',
+  trendingCitationsTitle: 'OpenAlex citations',
+  citationsHeading: 'Citation Graph',
+  loadCitations: 'Load citations',
+  loadingCitations: 'Fetching citations…',
+  citationsSummaryMeta: (citedBy, refsTotal) =>
+    `${citedBy ?? 0} citations · ${refsTotal} references`,
+  citingPapersTab: (count) => `Cited by (${count})`,
+  referencedPapersTab: (count) => `References (${count})`,
+  citationsNotIndexed:
+    'OpenAlex has not indexed citation data for this paper yet (very recent papers may take a few days).',
+  citationsEmptyList: 'No related papers found in this direction.',
+  citationsIdleHint:
+    'Fetch foundational references and follow-up citing papers on demand from OpenAlex.',
+  backToPreviousPaper: '← Back to previous paper',
 
   savedBadge: 'Saved',
   etAl: ' et al.',

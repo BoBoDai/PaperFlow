@@ -23,6 +23,7 @@ import { useI18n } from './hooks/useI18n';
 import { useLibrary } from './hooks/useLibrary';
 import { usePaperSummary } from './hooks/usePaperSummary';
 import { useTheme } from './hooks/useTheme';
+import { useTrending } from './hooks/useTrending';
 import { formatHealthMessage } from './lib/i18n';
 import { ipcErrorMessage } from './lib/ipcError';
 import type { ThemeMode } from './lib/theme';
@@ -32,7 +33,13 @@ import {
   localPdfId,
   looksLikePdfBytes,
 } from './lib/papers';
-import type { LibraryFilter, LlmSettingsView, Paper } from './types';
+import type {
+  LibraryFilter,
+  LlmSettingsView,
+  Paper,
+  TrendingPeriod,
+  TrendingSource,
+} from './types';
 
 type Conn = 'checking' | 'ok' | 'error';
 
@@ -57,6 +64,7 @@ export default function App() {
   const [view, setView] = useState<AppView>('feed');
   const [readerOpen, setReaderOpen] = useState(false);
   const [readerInitialTab, setReaderInitialTab] = useState<AiPanelTab>('chat');
+  const [paperTrail, setPaperTrail] = useState<Paper[]>([]);
 
   const [localPdf, setLocalPdf] = useState<{
     paper: Paper;
@@ -65,6 +73,7 @@ export default function App() {
   const [localPdfError, setLocalPdfError] = useState<string | null>(null);
 
   const library = useLibrary(view === 'library');
+  const trending = useTrending(view === 'trending', library.syncStates);
 
   const handlePaperOpened = useCallback(
     (paper: Paper) => {
@@ -76,7 +85,39 @@ export default function App() {
 
   const summaryState = usePaperSummary(locale, handlePaperOpened);
 
+  const openListPaper = useCallback(
+    (paper: Paper) => {
+      setPaperTrail([]);
+      void summaryState.openPaper(paper);
+    },
+    [summaryState.openPaper],
+  );
+
+  const openRelatedPaper = useCallback(
+    (related: Paper) => {
+      const current = summaryState.selected;
+      if (current && current.id !== related.id) {
+        setPaperTrail((trail) => [...trail.slice(-9), current]);
+      }
+      library.syncStates([related]);
+      void summaryState.openPaper(related);
+    },
+    [summaryState.selected, summaryState.openPaper, library.syncStates],
+  );
+
+  const goBackPaper = useCallback(() => {
+    setPaperTrail((trail) => {
+      if (trail.length === 0) return trail;
+      const previous = trail[trail.length - 1];
+      if (previous) {
+        void summaryState.openPaper(previous);
+      }
+      return trail.slice(0, -1);
+    });
+  }, [summaryState.openPaper]);
+
   const handleResetSelection = useCallback(() => {
+    setPaperTrail([]);
     summaryState.resetSelection();
     setReaderOpen(false);
   }, [summaryState.resetSelection]);
@@ -271,6 +312,60 @@ export default function App() {
                   {feed.searchBusy ? t.searching : t.searchAction}
                 </button>
               </div>
+            ) : view === 'trending' ? (
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1">
+                    {(['day', 'week', 'month'] as TrendingPeriod[]).map(
+                      (period) => (
+                        <button
+                          key={period}
+                          className={`rounded-md border px-2.5 py-1 text-xs ${
+                            trending.period === period
+                              ? 'border-accent bg-bg-hover font-medium text-fg'
+                              : 'border-border text-fg-dim hover:border-accent hover:text-accent'
+                          }`}
+                          onClick={() => trending.setPeriod(period)}
+                        >
+                          {t.trendingPeriodLabel(period)}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {(
+                      ['hugging_face', 'open_alex'] as TrendingSource[]
+                    ).map((source) => (
+                      <button
+                        key={source}
+                        className={`rounded-md border px-2.5 py-1 text-xs ${
+                          trending.source === source
+                            ? 'border-accent text-accent'
+                            : 'border-border text-fg-dim hover:border-accent hover:text-accent'
+                        }`}
+                        onClick={() => trending.setSource(source)}
+                      >
+                        {t.trendingSourceLabel(source)}
+                      </button>
+                    ))}
+                  </div>
+                  {!trending.loading && trending.items.length > 0 && (
+                    <span className="text-xs text-fg-dim">
+                      {t.trendingSubtitle(
+                        trending.items.length,
+                        trending.windowLabel,
+                      )}
+                    </span>
+                  )}
+                </div>
+                <button
+                  className="rounded-md border border-border px-3 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent disabled:opacity-45"
+                  onClick={trending.refresh}
+                  disabled={trending.loading}
+                >
+                  {t.refresh}
+                </button>
+              </header>
             ) : view === 'library' ? (
               <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
                 <div className="flex items-center gap-1.5">
@@ -381,7 +476,7 @@ export default function App() {
                         paper={paper}
                         selected={summaryState.selected?.id === paper.id}
                         flags={library.paperStates[paper.id]}
-                        onSelect={(item) => void summaryState.openPaper(item)}
+                        onSelect={openListPaper}
                       />
                     ))}
                     {feed.searchResults.length >= feed.searchLimit &&
@@ -402,6 +497,48 @@ export default function App() {
                           {feed.searchBusy ? t.loadingMore : t.loadMoreResults}
                         </button>
                       )}
+                  </>
+                ) : view === 'trending' ? (
+                  <>
+                    {trending.error && (
+                      <div className="mx-2 mb-2 flex items-center justify-between gap-2 rounded-lg border border-danger px-3 py-2 text-[12.5px] text-danger">
+                        <span>{trending.error}</span>
+                        <button
+                          className="rounded-md border border-danger px-3 py-1 text-xs text-danger hover:bg-[rgba(255,122,122,0.12)]"
+                          onClick={trending.refresh}
+                        >
+                          {t.retry}
+                        </button>
+                      </div>
+                    )}
+                    {trending.loading && trending.items.length === 0 && (
+                      <p className="px-4 py-6 text-[13px] text-fg-dim">
+                        {t.trendingLoading}
+                      </p>
+                    )}
+                    {!trending.loading &&
+                      !trending.error &&
+                      trending.items.length === 0 && (
+                        <p className="px-4 py-6 text-[13px] text-fg-dim">
+                          {t.trendingEmpty}
+                        </p>
+                      )}
+                    {trending.items.map((item, index) => (
+                      <PaperCard
+                        key={item.paper.id}
+                        paper={item.paper}
+                        selected={summaryState.selected?.id === item.paper.id}
+                        flags={library.paperStates[item.paper.id]}
+                        trending={{
+                          rank: index + 1,
+                          upvotes: item.upvotes,
+                          githubStars: item.github_stars,
+                          citedByCount: item.cited_by_count,
+                          highlight: item.highlight,
+                        }}
+                        onSelect={openListPaper}
+                      />
+                    ))}
                   </>
                 ) : view === 'library' ? (
                   <>
@@ -431,7 +568,7 @@ export default function App() {
                         paper={entry.paper}
                         selected={summaryState.selected?.id === entry.paper.id}
                         flags={library.paperStates[entry.paper.id]}
-                        onSelect={(item) => void summaryState.openPaper(item)}
+                        onSelect={openListPaper}
                       />
                     ))}
                   </>
@@ -478,7 +615,7 @@ export default function App() {
                         paper={paper}
                         selected={summaryState.selected?.id === paper.id}
                         flags={library.paperStates[paper.id]}
-                        onSelect={(item) => void summaryState.openPaper(item)}
+                        onSelect={openListPaper}
                       />
                     ))}
 
@@ -519,6 +656,9 @@ export default function App() {
                 summaryBusy={summaryState.summaryBusy}
                 summaryStream={summaryState.summaryStream}
                 summaryError={summaryState.summaryError}
+                canGoBack={paperTrail.length > 0}
+                onGoBack={goBackPaper}
+                onSelectRelatedPaper={openRelatedPaper}
                 onOpenReader={(tab) => {
                   setReaderInitialTab(tab);
                   setReaderOpen(true);

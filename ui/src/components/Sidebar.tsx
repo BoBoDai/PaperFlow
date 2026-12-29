@@ -42,6 +42,7 @@ export default function Sidebar({
         {(
           [
             ['feed', '▤', t.navFeed],
+            ['trending', '▲', t.navTrending],
             ['search', '⌕', t.navSearch],
             ['library', '★', t.navLibrary],
           ] as const

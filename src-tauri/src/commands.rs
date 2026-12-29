@@ -13,9 +13,10 @@ use paperflow_adapters::{
     provider_catalog,
 };
 use paperflow_core::{
-    FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, Paper, PaperNote, PaperState, QaRequest,
-    QaResponse, ReviewContext, ReviewRequest, ReviewResult, SearchResponse, Source, Summary,
-    TranslateRequest, Translation,
+    CitationGraph, FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, Paper, PaperNote,
+    PaperState, QaRequest, QaResponse, ReviewContext, ReviewRequest, ReviewResult, SearchResponse,
+    Source, Summary, TranslateRequest, Translation, TrendingPeriod, TrendingResponse,
+    TrendingSource,
 };
 use tauri::State;
 
@@ -100,6 +101,41 @@ pub async fn browse_feed(
         )
         .await
         .map_err(to_ipc)
+}
+
+/// Fetch daily, weekly, or monthly best papers from Hugging Face Daily Papers or OpenAlex.
+#[tauri::command]
+pub async fn fetch_trending_papers(
+    state: State<'_, AppState>,
+    source: TrendingSource,
+    period: TrendingPeriod,
+    limit: Option<usize>,
+) -> IpcResult<TrendingResponse> {
+    paperflow_usecases::fetch_trending_papers(
+        state.huggingface.as_ref(),
+        &state.app.openalex,
+        source,
+        period,
+        limit.unwrap_or(paperflow_usecases::TRENDING_DEFAULT_LIMIT),
+    )
+    .await
+    .map_err(to_ipc)
+}
+
+/// Resolve referenced and citing papers for `paper` via OpenAlex.
+#[tauri::command]
+pub async fn fetch_paper_citations(
+    state: State<'_, AppState>,
+    paper: Paper,
+    limit: Option<usize>,
+) -> IpcResult<CitationGraph> {
+    paperflow_usecases::fetch_paper_citations(
+        &state.app.openalex,
+        &paper,
+        limit.unwrap_or(paperflow_usecases::CITATIONS_DEFAULT_LIMIT),
+    )
+    .await
+    .map_err(to_ipc)
 }
 
 /// Streaming paper summary: deltas via Channel, structured summary as return.
@@ -203,6 +239,7 @@ pub fn set_academic_direct(state: State<'_, AppState>, direct: bool) -> IpcResul
 
     state.app.arxiv.set_direct(direct);
     state.app.openalex.set_direct(direct);
+    state.huggingface.set_direct(direct);
 
     Ok(())
 }

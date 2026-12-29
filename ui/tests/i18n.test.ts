@@ -98,6 +98,15 @@ describe('i18n dictionaries and negative guards', () => {
       en.notesAttachPage(5),
       en.notesJumpToPage(5),
       en.notesJumpToPageTitle(5),
+      en.trendingPeriodLabel('day'),
+      en.trendingPeriodLabel('week'),
+      en.trendingPeriodLabel('month'),
+      en.trendingSourceLabel('hugging_face'),
+      en.trendingSourceLabel('open_alex'),
+      en.trendingSubtitle(20, '2026-W52'),
+      en.citationsSummaryMeta(128, 34),
+      en.citingPapersTab(15),
+      en.referencedPapersTab(12),
       formatHealthMessage('paperflow 0.1.0 就绪', 'en'),
     ];
 

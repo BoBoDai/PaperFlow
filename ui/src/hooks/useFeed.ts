@@ -10,7 +10,7 @@ import {
 } from '../lib/papers';
 import type { Paper, Source } from '../types';
 
-export type AppView = 'feed' | 'search' | 'library';
+export type AppView = 'feed' | 'trending' | 'search' | 'library';
 
 export const FEED_PAGE_SIZE = 12;
 export const SEARCH_PAGE_STEP = 15;

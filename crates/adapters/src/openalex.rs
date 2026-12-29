@@ -8,14 +8,19 @@
 //! reconstructed here.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, NaiveDate, Utc};
-use paperflow_core::{Error, Paper, Result, Source};
+use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, Utc};
+use paperflow_core::{
+    CitationGraph, Error, Paper, RelatedPaper, Result, Source, TrendingPaper, TrendingPeriod,
+    TrendingResponse, TrendingSource,
+};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
+use crate::huggingface::TrendingFeed;
 use crate::search::{MAX_API_RESPONSE_BYTES, PaperSearch, read_bounded_text, request_error};
 
 const OPENALEX_API: &str = "https://api.openalex.org/works";
@@ -28,7 +33,23 @@ const MIN_REQUEST_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Keep the payload small; nested objects are still returned in full.
 const SELECT_FIELDS: &str = "id,title,display_name,publication_date,publication_year,\
-     authorships,abstract_inverted_index,primary_location,open_access,locations,primary_topic";
+     authorships,abstract_inverted_index,primary_location,open_access,locations,primary_topic,\
+     cited_by_count";
+
+/// Minimal projection for resolving a paper's OpenAlex work ID and reference list.
+const RESOLVE_FIELDS: &str = "id,title,display_name,cited_by_count,referenced_works";
+
+/// Cap batch-fetched reference IDs to keep the GET URL comfortably short.
+const MAX_REFERENCE_LOOKUP_IDS: usize = 40;
+
+/// Abstraction for resolving a paper's referenced and citing works.
+pub trait CitationLookup: Send + Sync {
+    fn fetch_citations(
+        &self,
+        paper: &Paper,
+        limit: usize,
+    ) -> impl Future<Output = Result<CitationGraph>> + Send;
+}
 
 /// HTTP-backed client for the OpenAlex Works API.
 pub struct OpenAlexHttpClient {
@@ -95,7 +116,7 @@ impl OpenAlexHttpClient {
         *last_request = Some(Instant::now());
     }
 
-    async fn send(&self, params: Vec<(&str, String)>) -> Result<Vec<Paper>> {
+    async fn send_raw(&self, params: Vec<(&str, String)>) -> Result<String> {
         self.throttle().await;
 
         let response = self
@@ -116,11 +137,164 @@ impl OpenAlexHttpClient {
             .error_for_status()
             .map_err(|e| request_error("OpenAlex returned an error status", e))?;
 
-        let body =
-            read_bounded_text(response, MAX_API_RESPONSE_BYTES, "failed to read OpenAlex response")
-                .await?;
+        read_bounded_text(
+            response,
+            MAX_API_RESPONSE_BYTES,
+            "failed to read OpenAlex response",
+        )
+        .await
+    }
 
+    async fn send(&self, params: Vec<(&str, String)>) -> Result<Vec<Paper>> {
+        let body = self.send_raw(params).await?;
         parse_works(&body)
+    }
+
+    async fn send_related(&self, params: Vec<(&str, String)>) -> Result<Vec<RelatedPaper>> {
+        let body = self.send_raw(params).await?;
+        parse_related_works(&body)
+    }
+
+    async fn resolve_work(&self, paper: &Paper) -> Result<Option<ResolvedWork>> {
+        if paper.source == Source::OpenAlex && is_openalex_work_id(&paper.id) {
+            let body = self
+                .send_raw(vec![
+                    ("filter", format!("ids.openalex:{}", paper.id.trim())),
+                    ("per-page", "1".to_string()),
+                    ("select", RESOLVE_FIELDS.to_string()),
+                ])
+                .await?;
+            if let Some(work) = parse_resolved_work(&body, None)? {
+                return Ok(Some(work));
+            }
+        }
+
+        if let Some(arxiv_id) = extract_arxiv_id(paper) {
+            let body = self
+                .send_raw(vec![
+                    (
+                        "filter",
+                        format!("ids.arxiv:https://arxiv.org/abs/{arxiv_id}"),
+                    ),
+                    ("per-page", "1".to_string()),
+                    ("select", RESOLVE_FIELDS.to_string()),
+                ])
+                .await?;
+            if let Some(work) = parse_resolved_work(&body, None)? {
+                return Ok(Some(work));
+            }
+        }
+
+        let clean_title = paper.title.trim();
+        if clean_title.is_empty() {
+            return Ok(None);
+        }
+
+        let body = self
+            .send_raw(vec![
+                ("search", clean_title.to_string()),
+                ("per-page", "3".to_string()),
+                ("select", RESOLVE_FIELDS.to_string()),
+            ])
+            .await?;
+        parse_resolved_work(&body, Some(&paper.dedup_key()))
+    }
+}
+
+impl TrendingFeed for OpenAlexHttpClient {
+    async fn fetch_trending(
+        &self,
+        period: TrendingPeriod,
+        limit: usize,
+    ) -> Result<TrendingResponse> {
+        let limit_num = limit.clamp(1, 50);
+        let today = Utc::now().date_naive();
+        let (filter, window_label) = build_trending_filter(period, today);
+
+        tracing::debug!(
+            filter = %filter,
+            limit = limit_num,
+            "querying OpenAlex top cited papers"
+        );
+
+        let related = self
+            .send_related(vec![
+                ("filter", filter),
+                ("sort", "cited_by_count:desc".to_string()),
+                ("per-page", limit_num.to_string()),
+                ("select", SELECT_FIELDS.to_string()),
+            ])
+            .await?;
+
+        let papers = related
+            .into_iter()
+            .map(|item| TrendingPaper {
+                paper: item.paper,
+                upvotes: None,
+                github_repo: None,
+                github_stars: None,
+                cited_by_count: item.cited_by_count,
+                highlight: None,
+            })
+            .collect();
+
+        Ok(TrendingResponse {
+            source: TrendingSource::OpenAlex,
+            period,
+            window_label,
+            papers,
+        })
+    }
+}
+
+impl CitationLookup for OpenAlexHttpClient {
+    async fn fetch_citations(&self, paper: &Paper, limit: usize) -> Result<CitationGraph> {
+        let limit_num = limit.clamp(1, 25);
+        let Some(resolved) = self.resolve_work(paper).await? else {
+            return Ok(CitationGraph {
+                openalex_id: None,
+                cited_by_count: None,
+                references_total: 0,
+                references: Vec::new(),
+                citations: Vec::new(),
+            });
+        };
+
+        let citations = self
+            .send_related(vec![
+                ("filter", format!("cites:{}", resolved.id)),
+                ("sort", "cited_by_count:desc".to_string()),
+                ("per-page", limit_num.to_string()),
+                ("select", SELECT_FIELDS.to_string()),
+            ])
+            .await?;
+
+        let ref_ids: Vec<String> = resolved
+            .referenced_works
+            .iter()
+            .filter_map(|raw| openalex_short_id(raw))
+            .take(MAX_REFERENCE_LOOKUP_IDS)
+            .collect();
+
+        let references = if ref_ids.is_empty() {
+            Vec::new()
+        } else {
+            self.send_related(vec![
+                ("filter", format!("ids.openalex:{}", ref_ids.join("|"))),
+                ("sort", "cited_by_count:desc".to_string()),
+                ("per-page", limit_num.to_string()),
+                ("select", SELECT_FIELDS.to_string()),
+            ])
+            .await?
+        };
+
+        Ok(CitationGraph {
+            openalex_id: Some(resolved.id),
+            cited_by_count: resolved.cited_by_count,
+            references_total: resolved.referenced_works.len(),
+            references,
+            citations,
+        })
     }
 }
 
@@ -244,8 +418,139 @@ fn sanitize_filter_term(raw: &str) -> String {
         .join(" ")
 }
 
+/// Build an OpenAlex filter for recently published high-citation papers.
+///
+/// Restricts to `article|preprint` with an abstract so whole journal issue
+/// records are excluded.
+fn build_trending_filter(period: TrendingPeriod, today: NaiveDate) -> (String, String) {
+    let lookback_days = match period {
+        TrendingPeriod::Day => 3,
+        TrendingPeriod::Week => 7,
+        TrendingPeriod::Month => 30,
+    };
+    let from = today - ChronoDuration::days(lookback_days);
+    let from_str = from.format("%Y-%m-%d").to_string();
+    let today_str = today.format("%Y-%m-%d").to_string();
+    let filter = format!(
+        "from_publication_date:{from_str},to_publication_date:{today_str},type:article|preprint,has_abstract:true"
+    );
+    let label = format!("{from_str} ~ {today_str}");
+    (filter, label)
+}
+
+fn is_openalex_work_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.starts_with('W')
+        && trimmed.len() > 1
+        && trimmed[1..].chars().all(|c| c.is_ascii_digit())
+}
+
+fn openalex_short_id(raw: &str) -> Option<String> {
+    let id = raw.trim().rsplit('/').next().unwrap_or("").trim();
+    if is_openalex_work_id(id) {
+        Some(id.to_string())
+    } else {
+        None
+    }
+}
+
+fn extract_arxiv_id(paper: &Paper) -> Option<String> {
+    if paper.source == Source::Arxiv && !paper.id.trim().is_empty() {
+        return Some(strip_arxiv_version(paper.id.trim()));
+    }
+    let url = paper.pdf_url.trim();
+    for marker in ["arxiv.org/pdf/", "arxiv.org/abs/"] {
+        if let Some((_, rest)) = url.split_once(marker) {
+            let trimmed = rest.trim_end_matches(".pdf").split('?').next().unwrap_or("");
+            if !trimmed.is_empty() {
+                return Some(strip_arxiv_version(trimmed));
+            }
+        }
+    }
+    None
+}
+
+fn strip_arxiv_version(id: &str) -> String {
+    match id.rsplit_once('v') {
+        Some((base, version))
+            if !base.is_empty()
+                && !version.is_empty()
+                && version.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            base.to_string()
+        }
+        _ => id.to_string(),
+    }
+}
+
+fn title_dedup_key(title: &str) -> String {
+    title
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c.is_whitespace() {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedWork {
+    id: String,
+    cited_by_count: Option<u32>,
+    referenced_works: Vec<String>,
+}
+
+fn parse_resolved_work(
+    json: &str,
+    expected_title_key: Option<&str>,
+) -> Result<Option<ResolvedWork>> {
+    let response: ResolveWorksResponse = serde_json::from_str(json)
+        .map_err(|e| Error::Parse(format!("invalid OpenAlex resolve response: {e}")))?;
+
+    let matched = match expected_title_key {
+        Some(expected) => response.results.into_iter().find(|work| {
+            let title = work
+                .title
+                .as_deref()
+                .or(work.display_name.as_deref())
+                .unwrap_or_default();
+            title_dedup_key(title) == expected
+        }),
+        None => response.results.into_iter().next(),
+    };
+
+    let Some(work) = matched else {
+        return Ok(None);
+    };
+
+    let Some(id) = openalex_short_id(&work.id) else {
+        return Ok(None);
+    };
+
+    Ok(Some(ResolvedWork {
+        id,
+        cited_by_count: work.cited_by_count,
+        referenced_works: work.referenced_works,
+    }))
+}
+
 /// Parse a Works API response into [`Paper`] values.
 pub fn parse_works(json: &str) -> Result<Vec<Paper>> {
+    Ok(parse_related_works(json)?
+        .into_iter()
+        .map(|item| item.paper)
+        .collect())
+}
+
+/// Parse a Works API response into [`RelatedPaper`] values preserving citation counts.
+pub fn parse_related_works(json: &str) -> Result<Vec<RelatedPaper>> {
     let response: WorksResponse = serde_json::from_str(json)
         .map_err(|e| Error::Parse(format!("invalid OpenAlex response: {e}")))?;
 
@@ -254,8 +559,12 @@ pub fn parse_works(json: &str) -> Result<Vec<Paper>> {
     let mut first_error: Option<String> = None;
 
     for work in response.results {
+        let cited_by_count = work.cited_by_count;
         match work_to_paper(work) {
-            Ok(paper) => papers.push(paper),
+            Ok(paper) => papers.push(RelatedPaper {
+                paper,
+                cited_by_count,
+            }),
             Err(reason) => {
                 tracing::warn!(reason, "skipping unusable OpenAlex work");
                 if first_error.is_none() {
@@ -443,6 +752,27 @@ struct Work {
     locations: Vec<Location>,
     #[serde(default)]
     primary_topic: Option<Topic>,
+    #[serde(default)]
+    cited_by_count: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolveWorksResponse {
+    #[serde(default)]
+    results: Vec<ResolveWork>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolveWork {
+    id: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    cited_by_count: Option<u32>,
+    #[serde(default)]
+    referenced_works: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

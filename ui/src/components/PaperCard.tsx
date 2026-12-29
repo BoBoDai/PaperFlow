@@ -1,12 +1,21 @@
 import { useI18n } from '../hooks/useI18n';
 import type { PaperFlags } from '../hooks/useLibrary';
-import { formatRelativeDate } from '../lib/papers';
+import { formatCompactCount, formatRelativeDate } from '../lib/papers';
 import type { Paper } from '../types';
+
+export interface PaperCardTrendingMeta {
+  rank: number;
+  upvotes?: number | null;
+  githubStars?: number | null;
+  citedByCount?: number | null;
+  highlight?: string | null;
+}
 
 interface PaperCardProps {
   paper: Paper;
   selected: boolean;
   flags?: PaperFlags;
+  trending?: PaperCardTrendingMeta;
   onSelect: (paper: Paper) => void;
 }
 
@@ -14,6 +23,7 @@ export default function PaperCard({
   paper,
   selected,
   flags,
+  trending,
   onSelect,
 }: PaperCardProps) {
   const { locale, t } = useI18n();
@@ -33,6 +43,11 @@ export default function PaperCard({
             isRead ? 'text-fg-dim' : 'text-fg'
           }`}
         >
+          {trending && (
+            <span className="mr-1.5 font-mono text-xs font-medium text-accent">
+              #{trending.rank}
+            </span>
+          )}
           {paper.title}
         </h3>
         {isSaved && (
@@ -45,6 +60,37 @@ export default function PaperCard({
           </span>
         )}
       </div>
+      {trending &&
+        (trending.upvotes != null ||
+          trending.githubStars != null ||
+          trending.citedByCount != null) && (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+            {trending.upvotes != null && (
+              <span
+                className="rounded-full border border-accent/40 px-1.5 py-px font-medium text-accent"
+                title={t.trendingUpvotesTitle}
+              >
+                ▲ {formatCompactCount(trending.upvotes)}
+              </span>
+            )}
+            {trending.githubStars != null && (
+              <span
+                className="rounded-full border border-border px-1.5 py-px text-fg-dim"
+                title={t.trendingStarsTitle}
+              >
+                ★ {formatCompactCount(trending.githubStars)}
+              </span>
+            )}
+            {trending.citedByCount != null && (
+              <span
+                className="rounded-full border border-border px-1.5 py-px text-fg-dim"
+                title={t.trendingCitationsTitle}
+              >
+                ❞ {formatCompactCount(trending.citedByCount)}
+              </span>
+            )}
+          </div>
+        )}
       <p className="m-0 text-xs text-fg-dim">
         {paper.authors.slice(0, 3).join(', ')}
         {paper.authors.length > 3 && t.etAl}
@@ -57,7 +103,7 @@ export default function PaperCard({
         {isRead && ` · ${t.readBadge}`}
       </p>
       <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-fg-dim">
-        {paper.abstract_text}
+        {trending?.highlight || paper.abstract_text}
       </p>
       {paper.categories.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">

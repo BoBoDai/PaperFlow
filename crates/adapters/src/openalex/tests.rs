@@ -187,6 +187,66 @@ fn parse_works_errors_when_all_non_empty_results_fail_to_parse() {
     assert!(matches!(err, Error::Parse(_)));
 }
 
+#[test]
+fn builds_trending_filter_excluding_non_articles() {
+    let today = NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+
+    let (day_filter, day_label) = build_trending_filter(TrendingPeriod::Day, today);
+    assert_eq!(day_label, "2026-12-26 ~ 2026-12-29");
+    assert!(day_filter.contains("type:article|preprint,has_abstract:true"));
+
+    let (_, week_label) = build_trending_filter(TrendingPeriod::Week, today);
+    assert_eq!(week_label, "2026-12-22 ~ 2026-12-29");
+
+    let (_, month_label) = build_trending_filter(TrendingPeriod::Month, today);
+    assert_eq!(month_label, "2026-11-29 ~ 2026-12-29");
+}
+
+#[test]
+fn resolves_work_ids_and_extracts_arxiv_id_cleanly() {
+    let json = r#"{
+      "results": [
+        {
+          "id": "https://openalex.org/W2626778328",
+          "title": "Attention Is All You Need",
+          "cited_by_count": 137862,
+          "referenced_works": ["https://openalex.org/W1525783482", "https://openalex.org/W1793121960"]
+        }
+      ]
+    }"#;
+
+    let resolved = parse_resolved_work(json, Some("attention is all you need"))
+        .expect("should parse")
+        .expect("should match title");
+    assert_eq!(resolved.id, "W2626778328");
+    assert_eq!(resolved.cited_by_count, Some(137862));
+    assert_eq!(resolved.referenced_works.len(), 2);
+
+    assert!(
+        parse_resolved_work(json, Some("completely different title"))
+            .unwrap()
+            .is_none()
+    );
+
+    let paper = Paper {
+        id: "1706.03762v7".into(),
+        title: "Attention".into(),
+        authors: vec![],
+        abstract_text: String::new(),
+        categories: vec![],
+        published: Utc::now(),
+        pdf_url: "https://arxiv.org/pdf/1706.03762v7".into(),
+        source: Source::Arxiv,
+        venue: None,
+    };
+    assert_eq!(extract_arxiv_id(&paper).as_deref(), Some("1706.03762"));
+    assert_eq!(
+        openalex_short_id("https://openalex.org/W1525783482").as_deref(),
+        Some("W1525783482")
+    );
+    assert_eq!(openalex_short_id("https://openalex.org/invalid"), None);
+}
+
 #[tokio::test]
 #[ignore = "hits the live OpenAlex API"]
 async fn live_search_returns_papers() {

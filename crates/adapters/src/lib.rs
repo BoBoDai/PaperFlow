@@ -5,6 +5,7 @@
 //! upper layers remain testable and transport-agnostic.
 
 pub mod arxiv;
+pub mod huggingface;
 pub mod llm;
 pub mod openalex;
 pub mod pdf;
@@ -12,6 +13,7 @@ pub mod search;
 pub mod storage;
 
 pub use arxiv::ArxivHttpClient;
+pub use huggingface::{HuggingFaceDailyClient, TrendingFeed};
 pub use pdf::PdfFetcher;
 pub use llm::{
     base_url_host, normalize_base_url, normalize_cli_command, provider_catalog,
@@ -19,6 +21,6 @@ pub use llm::{
     LlmErrorKind, LlmModelList, LlmProvider, MaxTokensField, OpenAiCompatibleClient,
     ProviderProfileId, ProviderProfileInfo, ReviewProvider, ThinkingFormat, ThinkingMode,
 };
-pub use openalex::OpenAlexHttpClient;
+pub use openalex::{CitationLookup, OpenAlexHttpClient};
 pub use search::PaperSearch;
 pub use storage::{PaperStore, SqlitePaperStore};

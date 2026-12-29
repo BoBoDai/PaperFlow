@@ -99,6 +99,71 @@ pub struct LibraryPaper {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Time window for top/trending paper boards.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrendingPeriod {
+    #[default]
+    Day,
+    Week,
+    Month,
+}
+
+/// Ranking source backing the top/trending paper board.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrendingSource {
+    #[default]
+    HuggingFace,
+    OpenAlex,
+}
+
+/// A ranked paper on the trending board with community/citation signals.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrendingPaper {
+    pub paper: Paper,
+    #[serde(default)]
+    pub upvotes: Option<u32>,
+    #[serde(default)]
+    pub github_repo: Option<String>,
+    #[serde(default)]
+    pub github_stars: Option<u32>,
+    #[serde(default)]
+    pub cited_by_count: Option<u32>,
+    #[serde(default)]
+    pub highlight: Option<String>,
+}
+
+/// Response for a trending/best-papers query.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrendingResponse {
+    pub source: TrendingSource,
+    pub period: TrendingPeriod,
+    /// Human-readable date/week/month window served by the upstream source.
+    pub window_label: String,
+    pub papers: Vec<TrendingPaper>,
+}
+
+/// A related paper in a citation graph along with its citation count.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RelatedPaper {
+    pub paper: Paper,
+    #[serde(default)]
+    pub cited_by_count: Option<u32>,
+}
+
+/// Referenced and citing papers resolved for a given paper via OpenAlex.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CitationGraph {
+    #[serde(default)]
+    pub openalex_id: Option<String>,
+    #[serde(default)]
+    pub cited_by_count: Option<u32>,
+    pub references_total: usize,
+    pub references: Vec<RelatedPaper>,
+    pub citations: Vec<RelatedPaper>,
+}
+
 impl Paper {
     /// Cross-source deduplication key based on normalized title.
     ///

@@ -7,6 +7,7 @@ import {
   MAX_INTERESTS,
   containsCjk,
   formatBibtex,
+  formatCompactCount,
   formatRelativeDate,
   loadInterests,
   localPdfId,
@@ -140,6 +141,16 @@ describe('date, CJK, and interests helpers', () => {
   it('detects CJK characters accurately', () => {
     assert.equal(containsCjk('扩散模型'), true);
     assert.equal(containsCjk('diffusion models'), false);
+  });
+
+  it('formats compact counts cleanly for upvotes, stars, and citations', () => {
+    assert.equal(formatCompactCount(0), '0');
+    assert.equal(formatCompactCount(-5), '0');
+    assert.equal(formatCompactCount(290), '290');
+    assert.equal(formatCompactCount(1000), '1k');
+    assert.equal(formatCompactCount(1302), '1.3k');
+    assert.equal(formatCompactCount(137862), '137.9k');
+    assert.equal(formatCompactCount(1500000), '1.5M');
   });
 
   it('loads, deduplicates, and caps persisted interests with safe fallback', () => {

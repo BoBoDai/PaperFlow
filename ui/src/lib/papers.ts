@@ -71,6 +71,17 @@ export function formatRelativeDate(
   return datePart;
 }
 
+export function formatCompactCount(count: number): string {
+  if (!Number.isFinite(count) || count < 0) return '0';
+  if (count >= 1_000_000) {
+    return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (count >= 1_000) {
+    return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return String(Math.round(count));
+}
+
 export function paperPrimaryUrl(paper: Paper): string {
   if (paper.pdf_url) return paper.pdf_url;
   if (paper.source === 'arxiv' && paper.id) {

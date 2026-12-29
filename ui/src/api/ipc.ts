@@ -7,6 +7,7 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
+  CitationGraph,
   ConnectionTestResult,
   FeedPage,
   LibraryFilter,
@@ -30,6 +31,9 @@ import type {
   Summary,
   TranslateRequest,
   Translation,
+  TrendingPeriod,
+  TrendingResponse,
+  TrendingSource,
 } from '../types';
 
 let requestCounter = 0;
@@ -71,6 +75,25 @@ export async function browseFeed(
   source: Source | null = null,
 ): Promise<FeedPage> {
   return invoke<FeedPage>('browse_feed', { interests, offset, limit, source });
+}
+
+export async function fetchTrendingPapers(
+  source: TrendingSource,
+  period: TrendingPeriod,
+  limit = 30,
+): Promise<TrendingResponse> {
+  return invoke<TrendingResponse>('fetch_trending_papers', {
+    source,
+    period,
+    limit,
+  });
+}
+
+export async function fetchPaperCitations(
+  paper: Paper,
+  limit = 15,
+): Promise<CitationGraph> {
+  return invoke<CitationGraph>('fetch_paper_citations', { paper, limit });
 }
 
 export async function summarizePaperStream(

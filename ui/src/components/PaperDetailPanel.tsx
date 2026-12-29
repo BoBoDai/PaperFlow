@@ -6,6 +6,7 @@ import { formatReadingNoteMarkdown } from '../lib/exportMarkdown';
 import { formatBibtex, paperPrimaryUrl } from '../lib/papers';
 import type { Paper, PaperNote, ReviewResult, Summary } from '../types';
 import type { AiPanelTab } from './AiPanel';
+import CitationsSection from './CitationsSection';
 import SummaryBody from './SummaryBody';
 
 interface PaperDetailPanelProps {
@@ -15,6 +16,9 @@ interface PaperDetailPanelProps {
   summaryBusy: boolean;
   summaryStream: string;
   summaryError: string | null;
+  canGoBack?: boolean;
+  onGoBack?: () => void;
+  onSelectRelatedPaper?: (paper: Paper) => void;
   onOpenReader: (tab: AiPanelTab) => void;
   onToggleSave: (paper: Paper) => void;
   onToggleRead: (paper: Paper) => void;
@@ -30,6 +34,9 @@ export default function PaperDetailPanel({
   summaryBusy,
   summaryStream,
   summaryError,
+  canGoBack = false,
+  onGoBack,
+  onSelectRelatedPaper,
   onOpenReader,
   onToggleSave,
   onToggleRead,
@@ -81,6 +88,14 @@ export default function PaperDetailPanel({
 
   return (
     <section className="overflow-y-auto px-6 py-5 max-[960px]:p-4">
+      {canGoBack && onGoBack && (
+        <button
+          className="mb-2.5 rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+          onClick={onGoBack}
+        >
+          {t.backToPreviousPaper}
+        </button>
+      )}
       <h2 className="mb-1.5 text-xl leading-snug">{paper.title}</h2>
       <p className="m-0 text-xs text-fg-dim">
         {paper.authors.join(', ')}
@@ -213,6 +228,12 @@ export default function PaperDetailPanel({
         </div>
       )}
       {summary && <SummaryBody summary={summary} />}
+      {onSelectRelatedPaper && (
+        <CitationsSection
+          paper={paper}
+          onOpenRelatedPaper={onSelectRelatedPaper}
+        />
+      )}
     </section>
   );
 }

@@ -4,14 +4,19 @@
 //! permitted in this crate; IPC commands remain thin wrappers over `App`.
 
 mod budget;
+mod citations;
 mod feed;
 mod qa;
 mod review;
 mod search;
 mod translate;
+mod trending;
 
 #[cfg(test)]
 mod tests;
+
+pub use citations::{CITATIONS_DEFAULT_LIMIT, CITATIONS_MAX_LIMIT, fetch_paper_citations};
+pub use trending::{TRENDING_DEFAULT_LIMIT, TRENDING_MAX_LIMIT, fetch_trending_papers};
 
 use paperflow_adapters::{LlmProvider, PaperSearch};
 use paperflow_core::{OutputLanguage, Paper, Result, Summary};
