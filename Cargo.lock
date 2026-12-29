@@ -2465,7 +2465,7 @@ dependencies = [
 
 [[package]]
 name = "paperflow-adapters"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "futures-util",
@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "paperflow-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "paperflow-adapters",
  "paperflow-core",
@@ -2499,7 +2499,7 @@ dependencies = [
 
 [[package]]
 name = "paperflow-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "serde",
@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "paperflow-usecases"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "futures-util",

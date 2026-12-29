@@ -65,7 +65,7 @@ Automatically detects Apple Silicon / Intel, installs the latest release to `/Ap
 
 ### Direct Installers ([GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases))
 
-- **macOS (Apple Silicon / Intel)**: Download `PaperFlow_0.2.0_aarch64.dmg` or `PaperFlow_0.2.0_x64.dmg` and drag `PaperFlow.app` into **Applications**.
+- **macOS (Apple Silicon / Intel)**: Download the `aarch64.dmg` (Apple Silicon) or `x64.dmg` (Intel) installer and drag `PaperFlow.app` into **Applications**.
   - Builds are currently ad-hoc signed (not yet Apple-notarized). If downloaded via a browser on macOS Sequoia (15+), Gatekeeper may say *"PaperFlow is damaged and can't be opened"* until you clear the quarantine attribute:
     ```bash
     xattr -dr com.apple.quarantine /Applications/PaperFlow.app
