@@ -79,6 +79,7 @@ export default function PdfPane({
   const renderTaskRef = useRef<RenderTask | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchRequestRef = useRef(0);
+  const activeSearchQueryRef = useRef('');
 
   const [pageInput, setPageInput] = useState(String(page));
   const [rendering, setRendering] = useState(true);
@@ -174,7 +175,7 @@ export default function PdfPane({
         await textLayer.render();
         if (cancelled) return;
 
-        applyTextHighlights(layer, activeSearchQuery);
+        applyTextHighlights(layer, activeSearchQueryRef.current);
 
         onPageText(
           page,
@@ -205,10 +206,11 @@ export default function PdfPane({
       textLayer?.cancel();
       loadedPage?.cleanup();
     };
-  }, [doc, page, scale, onPageText, activeSearchQuery]);
+  }, [doc, page, scale, onPageText]);
 
-  // Re-apply highlights immediately if the search query changes on the current page.
+  // Re-apply highlights in place without re-rendering the PDF canvas.
   useEffect(() => {
+    activeSearchQueryRef.current = activeSearchQuery;
     applyTextHighlights(textLayerRef.current, activeSearchQuery);
   }, [activeSearchQuery]);
 

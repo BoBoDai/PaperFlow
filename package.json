@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "pnpm -F @paperflow/ui dev",
     "build": "pnpm -F @paperflow/ui build",
+    "test": "pnpm -F @paperflow/ui test",
     "typecheck": "pnpm -F @paperflow/ui typecheck",
     "tauri": "tauri",
     "app:dev": "tauri dev",

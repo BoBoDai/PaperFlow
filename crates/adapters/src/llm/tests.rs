@@ -540,23 +540,3 @@ fn rejects_review_that_is_not_json() {
         Err(Error::InvalidLlmOutput(_))
     ));
 }
-
-#[test]
-fn parses_persona_opinion() {
-    let content = r#"{"stance":"borderline","confidence":64,"reason":"证据不足"}"#;
-
-    let opinion = parse_persona_opinion(content, PersonaId::Insight).expect("opinion should parse");
-
-    assert_eq!(opinion.persona, PersonaId::Insight);
-    assert_eq!(opinion.stance, Stance::Borderline);
-    assert_eq!(opinion.confidence, 64);
-    assert_eq!(opinion.reason, "证据不足");
-}
-
-#[test]
-fn rejects_empty_persona_answer() {
-    assert!(matches!(
-        parse_persona_answer("   ", "m"),
-        Err(Error::InvalidLlmOutput(_))
-    ));
-}

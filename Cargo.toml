@@ -19,8 +19,8 @@ paperflow-usecases = { path = "crates/usecases" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# --- 异步运行时 ---
-tokio = { version = "1", features = ["full"] }
+# --- Async runtime ---
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
 
 # --- HTTP ---
 reqwest = { version = "0.13", features = ["json", "query", "stream", "gzip", "brotli", "deflate", "zstd"] }

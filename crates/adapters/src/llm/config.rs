@@ -2,14 +2,15 @@
 
 use std::net::IpAddr;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::pdf::is_public_ip;
 
 use super::profiles::{EffectiveCapabilities, LlmCompat, ProviderProfileId};
 
-/// Runtime LLM configuration. Debug is redacted so keys never reach logs.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+/// Runtime LLM configuration. Debug is redacted and Serialize is intentionally
+/// omitted so API keys cannot accidentally leak to logs or IPC responses.
+#[derive(Clone, PartialEq, Deserialize)]
 pub struct LlmConfig {
     pub api_key: String,
     pub base_url: String,

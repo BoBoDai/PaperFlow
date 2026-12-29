@@ -21,7 +21,7 @@ use tauri::State;
 type IpcResult<T> = std::result::Result<T, String>;
 
 fn to_ipc(e: paperflow_core::Error) -> String {
-    tracing::error!(error = %e, "usecase 失败");
+    tracing::error!(error = %e, "usecase failed");
     e.to_string()
 }
 
@@ -124,8 +124,19 @@ pub async fn summarize_paper_stream(
             .await
             .map_err(to_ipc)?;
 
-        if let Err(error) = store.put_cached_summary(&paper_id, &summary) {
-            tracing::warn!(%error, paper_id, "failed to cache summary in SQLite");
+        let summary_for_cache = summary.clone();
+        let cache_result = tokio::task::spawn_blocking(move || {
+            store.put_cached_summary(&paper_id, &summary_for_cache)
+        })
+        .await;
+        match cache_result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "failed to cache summary in SQLite");
+            }
+            Err(error) => {
+                tracing::warn!(%error, "summary cache task panicked");
+            }
         }
 
         Ok(summary)
@@ -205,8 +216,17 @@ pub async fn review_paper(
     let store = state.store.clone();
     run_cancellable(&state.tasks, request_id, async move {
         let review = app.review_paper(request).await.map_err(to_ipc)?;
-        if let Err(error) = store.put_cached_review(&review) {
-            tracing::warn!(%error, paper_id = %review.paper_id, "failed to cache review in SQLite");
+        let review_for_cache = review.clone();
+        let cache_result =
+            tokio::task::spawn_blocking(move || store.put_cached_review(&review_for_cache)).await;
+        match cache_result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(%error, paper_id = %review.paper_id, "failed to cache review in SQLite");
+            }
+            Err(error) => {
+                tracing::warn!(%error, paper_id = %review.paper_id, "review cache task panicked");
+            }
         }
         Ok(review)
     })

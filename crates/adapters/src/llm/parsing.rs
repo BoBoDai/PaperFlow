@@ -1,8 +1,7 @@
 //! Response parsing and structural validation.
 
 use paperflow_core::{
-    Answer, Error, PersonaAnswer, PersonaId, PersonaOpinion, PersonaReview, Result, Stance,
-    Summary, Translation, contains_cjk,
+    Answer, Error, PersonaId, PersonaReview, Result, Stance, Summary, Translation, contains_cjk,
 };
 use serde::Deserialize;
 
@@ -360,40 +359,6 @@ pub(crate) fn parse_persona_review(
         riskiest_claim: required_field("riskiest_claim", &payload.riskiest_claim)?,
         would_change_mind: required_field("would_change_mind", &payload.would_change_mind)?,
         model: model.to_string(),
-    })
-}
-
-pub(crate) fn parse_persona_answer(content: &str, model: &str) -> Result<PersonaAnswer> {
-    let answer = strip_think_block(content).trim().to_string();
-    if answer.is_empty() {
-        return Err(Error::InvalidLlmOutput("persona answer is empty".into()));
-    }
-
-    Ok(PersonaAnswer {
-        answer,
-        model: model.to_string(),
-        prompt_version: PersonaAnswer::PROMPT_VERSION.into(),
-    })
-}
-
-#[derive(Debug, Deserialize)]
-struct PersonaOpinionPayload {
-    stance: Stance,
-    confidence: u8,
-    reason: String,
-}
-
-pub(crate) fn parse_persona_opinion(content: &str, persona: PersonaId) -> Result<PersonaOpinion> {
-    let payload: PersonaOpinionPayload = serde_json::from_str(extract_json_payload(content)?)
-        .map_err(|e| {
-            Error::InvalidLlmOutput(format!("opinion JSON does not match the schema: {e}"))
-        })?;
-
-    Ok(PersonaOpinion {
-        persona,
-        stance: payload.stance,
-        confidence: checked_confidence(payload.confidence)?,
-        reason: required_field("reason", &payload.reason)?,
     })
 }
 

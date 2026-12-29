@@ -15,21 +15,31 @@ use rusqlite::{Connection, OptionalExtension, params};
 const LIBRARY_MAX_LIMIT: usize = 200;
 
 /// Persistence contract for the local paper library and LLM result caches.
-#[allow(async_fn_in_trait)]
-pub trait PaperStore {
-    async fn save(&self, paper: &Paper) -> Result<()>;
-    async fn list_saved(&self, limit: usize) -> Result<Vec<Paper>>;
-    async fn mark_read(&self, id: &str) -> Result<()>;
-
-    /// Fetch a cached summary keyed by `(paper_id, model, prompt_version)`.
-    async fn get_summary(
+pub trait PaperStore: Send + Sync {
+    fn toggle_saved(&self, paper: &Paper) -> Result<bool>;
+    fn set_read(&self, paper: &Paper, is_read: bool) -> Result<()>;
+    fn get_states(&self, ids: &[String]) -> Result<Vec<PaperState>>;
+    fn list_library(
+        &self,
+        filter: LibraryFilter,
+        query: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<LibraryPaper>>;
+    fn get_cached_summary(
         &self,
         paper_id: &str,
         model: &str,
         prompt_version: &str,
     ) -> Result<Option<Summary>>;
-
-    async fn put_summary(&self, paper_id: &str, summary: &Summary) -> Result<()>;
+    fn put_cached_summary(&self, paper_id: &str, summary: &Summary) -> Result<()>;
+    fn get_cached_review(
+        &self,
+        paper_id: &str,
+        context: ReviewContext,
+        model: &str,
+        prompt_version: &str,
+    ) -> Result<Option<ReviewResult>>;
+    fn put_cached_review(&self, review: &ReviewResult) -> Result<()>;
 }
 
 /// Thread-safe SQLite-backed library and cache store.
@@ -128,27 +138,17 @@ impl SqlitePaperStore {
     /// Toggle the saved/bookmarked flag on `paper` and return its new state.
     pub fn toggle_saved(&self, paper: &Paper) -> Result<bool> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let existing: Option<i64> = conn
+        let (was_saved, is_read) = conn
             .query_row(
-                "SELECT is_saved FROM papers WHERE id = ?1",
+                "SELECT is_saved, is_read FROM papers WHERE id = ?1",
                 params![paper.id],
-                |row| row.get(0),
+                |row| Ok((row.get::<_, i64>(0)? != 0, row.get::<_, i64>(1)? != 0)),
             )
             .optional()
-            .map_err(|e| Error::Storage(format!("failed to query paper saved state: {e}")))?;
+            .map_err(|e| Error::Storage(format!("failed to query paper state: {e}")))?
+            .unwrap_or((false, false));
 
-        let next_saved = existing.unwrap_or(0) == 0;
-        let is_read = conn
-            .query_row(
-                "SELECT is_read FROM papers WHERE id = ?1",
-                params![paper.id],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()
-            .map_err(|e| Error::Storage(format!("failed to query paper read state: {e}")))?
-            .unwrap_or(0)
-            != 0;
-
+        let next_saved = !was_saved;
         upsert_paper_locked(&conn, paper, next_saved, is_read)?;
         Ok(next_saved)
     }
@@ -384,48 +384,52 @@ impl SqlitePaperStore {
 }
 
 impl PaperStore for SqlitePaperStore {
-    async fn save(&self, paper: &Paper) -> Result<()> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let is_read = conn
-            .query_row(
-                "SELECT is_read FROM papers WHERE id = ?1",
-                params![paper.id],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()
-            .map_err(|e| Error::Storage(format!("failed to query read flag: {e}")))?
-            .unwrap_or(0)
-            != 0;
-        upsert_paper_locked(&conn, paper, true, is_read)
+    fn toggle_saved(&self, paper: &Paper) -> Result<bool> {
+        Self::toggle_saved(self, paper)
     }
 
-    async fn list_saved(&self, limit: usize) -> Result<Vec<Paper>> {
-        let entries = self.list_library(LibraryFilter::Saved, None, limit)?;
-        Ok(entries.into_iter().map(|entry| entry.paper).collect())
+    fn set_read(&self, paper: &Paper, is_read: bool) -> Result<()> {
+        Self::set_read(self, paper, is_read)
     }
 
-    async fn mark_read(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE papers SET is_read = 1, updated_at = ?2 WHERE id = ?1",
-            params![id, now],
-        )
-        .map_err(|e| Error::Storage(format!("failed to mark paper read: {e}")))?;
-        Ok(())
+    fn get_states(&self, ids: &[String]) -> Result<Vec<PaperState>> {
+        Self::get_states(self, ids)
     }
 
-    async fn get_summary(
+    fn list_library(
+        &self,
+        filter: LibraryFilter,
+        query: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<LibraryPaper>> {
+        Self::list_library(self, filter, query, limit)
+    }
+
+    fn get_cached_summary(
         &self,
         paper_id: &str,
         model: &str,
         prompt_version: &str,
     ) -> Result<Option<Summary>> {
-        self.get_cached_summary(paper_id, model, prompt_version)
+        Self::get_cached_summary(self, paper_id, model, prompt_version)
     }
 
-    async fn put_summary(&self, paper_id: &str, summary: &Summary) -> Result<()> {
-        self.put_cached_summary(paper_id, summary)
+    fn put_cached_summary(&self, paper_id: &str, summary: &Summary) -> Result<()> {
+        Self::put_cached_summary(self, paper_id, summary)
+    }
+
+    fn get_cached_review(
+        &self,
+        paper_id: &str,
+        context: ReviewContext,
+        model: &str,
+        prompt_version: &str,
+    ) -> Result<Option<ReviewResult>> {
+        Self::get_cached_review(self, paper_id, context, model, prompt_version)
+    }
+
+    fn put_cached_review(&self, review: &ReviewResult) -> Result<()> {
+        Self::put_cached_review(self, review)
     }
 }
 
@@ -568,10 +572,15 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].paper.id, p1.id);
 
-        // Unsaving removes p1 from Saved filter.
+        // Unsaving removes p1 from Saved filter while preserving read state.
+        store.set_read(&p1, true).unwrap();
         assert!(!store.toggle_saved(&p1).unwrap());
         let saved = store.list_library(LibraryFilter::Saved, None, 20).unwrap();
         assert!(saved.is_empty());
+        let updated = store.get_states(std::slice::from_ref(&p1.id)).unwrap();
+        assert_eq!(updated.len(), 1);
+        assert!(!updated[0].is_saved);
+        assert!(updated[0].is_read);
     }
 
     #[test]

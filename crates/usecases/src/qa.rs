@@ -9,8 +9,11 @@ use super::{
     QA_SELECTION_BUDGET,
 };
 
+const QA_HISTORY_USER_BUDGET: usize = 2_000;
+const QA_HISTORY_ASSISTANT_BUDGET: usize = 4_000;
+
 impl<A: PaperSearch, L: LlmProvider, O: PaperSearch> App<A, L, O> {
-    /// 基于 PDF 上下文回答论文问题。
+    /// Answer a paper question grounded in PDF text context.
     pub async fn ask_paper(&self, request: QaRequest) -> Result<QaResponse> {
         let (request, context_truncated, context_chars) = prepare_qa(request)?;
         let answer = self.llm.ask_paper(&request).await?;
@@ -26,7 +29,7 @@ impl<A: PaperSearch, L: LlmProvider, O: PaperSearch> App<A, L, O> {
         })
     }
 
-    /// 流式版本：每次收到增量时调用 `on_delta`，最后返回完整响应。
+    /// Streaming Q&A: emits deltas via `on_delta` and returns the full response.
     pub async fn ask_paper_stream<F>(
         &self,
         request: QaRequest,
@@ -94,8 +97,8 @@ fn sanitize_history(history: Vec<QaTurn>) -> Vec<QaTurn> {
             }
 
             let budget = match turn.role {
-                QaRole::User => 2_000,
-                QaRole::Assistant => 4_000,
+                QaRole::User => QA_HISTORY_USER_BUDGET,
+                QaRole::Assistant => QA_HISTORY_ASSISTANT_BUDGET,
             };
 
             Some(QaTurn {

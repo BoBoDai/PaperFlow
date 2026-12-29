@@ -1,15 +1,11 @@
 //! # paperflow-core
 //!
-//! 领域层。**纯逻辑，零 IO。**
+//! Pure domain layer with zero IO.
 //!
-//! ## 这一层不许出现的东西
-//!
-//! - 任何 HTTP 客户端（reqwest、hyper）
-//! - 任何数据库（sqlx、rusqlite）
-//! - 任何 GUI / IPC 类型（tauri、axum）
-//!
-//! 违反了这条，`core` 就没法纯单测，架构的地基就塌了。
-//! 需要外部世界时，把 trait 定义在这里或 `adapters`，由调用方注入。
+//! Forbidden in this crate:
+//! - HTTP clients (`reqwest`, `hyper`)
+//! - Database engines (`sqlx`, `rusqlite`)
+//! - GUI / IPC frameworks (`tauri`, `axum`)
 
 pub mod error;
 pub mod paper;
@@ -24,9 +20,8 @@ pub use paper::{
 };
 pub use qa::{Answer, QaRequest, QaResponse, QaRole, QaScope, QaTurn};
 pub use review::{
-    FinalVerdict, FinalizeRequest, MagiTurn, OpinionBatch, OpinionOutcome, OpinionRequest,
-    PersonaAnswer, PersonaChatRequest, PersonaId, PersonaOpinion, PersonaOutcome, PersonaReview,
-    ReviewContext, ReviewRequest, ReviewResult, ReviewVerdict, Stance,
+    PersonaId, PersonaOutcome, PersonaReview, ReviewContext, ReviewRequest, ReviewResult,
+    ReviewVerdict, Stance,
 };
 pub use summary::Summary;
 pub use translate::{TranslateRequest, Translation};

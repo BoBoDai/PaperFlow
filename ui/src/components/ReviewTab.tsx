@@ -6,6 +6,7 @@ import {
   nextRequestId,
   reviewPaper,
 } from '../api/ipc';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type {
   Paper,
@@ -146,12 +147,12 @@ export default function ReviewTab({
     done: number;
     total: number;
   } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copiedKey, copy: copyWithFeedback } = useCopyFeedback<'markdown'>();
+  const copied = copiedKey === 'markdown';
 
   const requestIdRef = useRef(0);
   const activeTaskRef = useRef<string | null>(null);
   const autoStartedRef = useRef(false);
-  const copyTimerRef = useRef<number | null>(null);
 
   const cancelActive = useCallback(() => {
     requestIdRef.current += 1;
@@ -166,10 +167,6 @@ export default function ReviewTab({
   useEffect(() => {
     return () => {
       cancelActive();
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
     };
   }, [cancelActive]);
 
@@ -289,21 +286,9 @@ export default function ReviewTab({
     runReview,
   ]);
 
-  const copyMarkdown = async () => {
+  const copyMarkdown = () => {
     if (!review) return;
-    try {
-      await navigator.clipboard.writeText(formatReviewMarkdown(paper, review));
-      setCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopied(false);
-      }, 1500);
-    } catch {
-      // Clipboard access can be denied; review cards remain selectable.
-    }
+    void copyWithFeedback('markdown', formatReviewMarkdown(paper, review));
   };
 
   return (

@@ -6,9 +6,11 @@ import {
   nextRequestId,
   translateTextStream,
 } from '../api/ipc';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type { Paper, QaScope, QaTurn, Summary, Translation } from '../types';
 import ReviewTab from './ReviewTab';
+import SummaryBody from './SummaryBody';
 
 export type AiPanelTab = 'chat' | 'summary' | 'review';
 
@@ -79,7 +81,7 @@ export default function AiPanel({
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [translationBusy, setTranslationBusy] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { copiedKey: copiedId, copy: copyWithFeedback } = useCopyFeedback();
   const [extracting, setExtracting] = useState<{
     done: number;
     total: number;
@@ -89,7 +91,6 @@ export default function AiPanel({
   const translateRequestIdRef = useRef(0);
   const activeAskTaskRef = useRef<string | null>(null);
   const activeTranslateTaskRef = useRef<string | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
   const translationCache = useRef(new Map<string, Translation>());
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -104,10 +105,6 @@ export default function AiPanel({
       if (activeTranslateTaskRef.current) {
         void cancelRequest(activeTranslateTaskRef.current);
         activeTranslateTaskRef.current = null;
-      }
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
       }
     };
   }, []);
@@ -406,21 +403,8 @@ export default function AiPanel({
     }
   };
 
-  const copyTranslation = async (message: ChatMessage) => {
-    try {
-      await navigator.clipboard.writeText(message.content);
-      setCopiedId(message.id);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopiedId(null);
-      }, 1500);
-    } catch {
-      // Clipboard access can be denied; the text stays selectable.
-    }
-  };
+  const copyTranslation = (message: ChatMessage) =>
+    copyWithFeedback(message.id, message.content);
 
   const handleReviewFollowUp = (question: string) => {
     setTab('chat');
@@ -502,20 +486,7 @@ export default function AiPanel({
             </>
           )}
           {!summaryBusy && !summaryError && summary && (
-            <>
-              <p className="mb-2.5 whitespace-pre-wrap">{summary.short}</p>
-              <p className="mb-2.5 whitespace-pre-wrap">{summary.detailed}</p>
-              <ul className="m-0 pl-5">
-                {summary.key_points.map((point, index) => (
-                  <li key={index} className="mb-1">
-                    {point}
-                  </li>
-                ))}
-              </ul>
-              <p className="m-0 text-xs text-fg-dim">
-                模型 {summary.model} · prompt {summary.prompt_version}
-              </p>
-            </>
+            <SummaryBody summary={summary} />
           )}
           {!summaryBusy && !summaryError && !summary && (
             <p className="px-4 py-6 text-[13px] text-fg-dim">

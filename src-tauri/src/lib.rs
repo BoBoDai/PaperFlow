@@ -14,7 +14,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use paperflow_adapters::{
-    ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient, PdfFetcher, SqlitePaperStore,
+    ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient, PaperStore, PdfFetcher,
+    SqlitePaperStore,
 };
 use paperflow_usecases::App;
 use settings::SettingsManager;
@@ -29,7 +30,7 @@ pub struct AppState {
     pub app: Arc<App<ArxivHttpClient, OpenAiCompatibleClient, OpenAlexHttpClient>>,
     pub settings: SettingsManager,
     pub pdf: Arc<PdfFetcher>,
-    pub store: Arc<SqlitePaperStore>,
+    pub store: Arc<dyn PaperStore>,
     pub tasks: Arc<TaskRegistry>,
 }
 

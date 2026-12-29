@@ -6,12 +6,12 @@
 
 use paperflow_adapters::{LlmProvider, PaperSearch, ReviewProvider};
 use paperflow_core::{
-    OpinionOutcome, PersonaId, PersonaOutcome, Result, ReviewContext, ReviewRequest, ReviewResult,
-    ReviewVerdict, Stance,
+    PersonaId, PersonaOutcome, Result, ReviewContext, ReviewRequest, ReviewResult, ReviewVerdict,
+    Stance,
 };
 
 use super::budget::truncate_context;
-use super::{App, MAGI_ABSTRACT_CONFIDENCE_CAP, QA_CONTEXT_BUDGET};
+use super::{App, QA_CONTEXT_BUDGET, REVIEW_ABSTRACT_CONFIDENCE_CAP};
 
 impl<A: PaperSearch, L: LlmProvider + ReviewProvider, O: PaperSearch> App<A, L, O> {
     /// Review a paper through the three independent personas.
@@ -46,7 +46,7 @@ impl<A: PaperSearch, L: LlmProvider + ReviewProvider, O: PaperSearch> App<A, L, 
             match result {
                 Ok(mut review) => {
                     if review_context == ReviewContext::Abstract {
-                        review.confidence = review.confidence.min(MAGI_ABSTRACT_CONFIDENCE_CAP);
+                        review.confidence = review.confidence.min(REVIEW_ABSTRACT_CONFIDENCE_CAP);
                     }
                     if model.is_empty() {
                         model = review.model.clone();
@@ -93,23 +93,6 @@ pub(crate) fn aggregate_review(outcomes: &[PersonaOutcome]) -> ReviewVerdict {
     aggregate_stances(&stances)
 }
 
-/// Aggregate three final-opinion slots using the same policy as reviews.
-pub(crate) fn aggregate_opinions(outcomes: &[OpinionOutcome]) -> ReviewVerdict {
-    if outcomes.len() != PersonaId::ALL.len() {
-        return ReviewVerdict::Incomplete;
-    }
-
-    let mut stances = Vec::with_capacity(outcomes.len());
-    for outcome in outcomes {
-        match outcome {
-            OpinionOutcome::Ok { opinion } => stances.push(opinion.stance),
-            OpinionOutcome::Failed { .. } => return ReviewVerdict::Incomplete,
-        }
-    }
-
-    aggregate_stances(&stances)
-}
-
 fn aggregate_stances(stances: &[Stance]) -> ReviewVerdict {
     let support = stances
         .iter()
@@ -144,7 +127,7 @@ fn aggregate_stances(stances: &[Stance]) -> ReviewVerdict {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paperflow_core::{PersonaOpinion, PersonaReview};
+    use paperflow_core::PersonaReview;
 
     fn review(persona: PersonaId, stance: Stance) -> PersonaReview {
         PersonaReview {
@@ -243,33 +226,5 @@ mod tests {
         ];
 
         assert_eq!(aggregate_review(&outcomes), ReviewVerdict::Incomplete);
-    }
-
-    #[test]
-    fn opinions_use_the_same_policy() {
-        let outcomes = [
-            OpinionOutcome::Ok {
-                opinion: PersonaOpinion {
-                    persona: PersonaId::Rigor,
-                    stance: Stance::Oppose,
-                    confidence: 70,
-                    reason: "weak".into(),
-                },
-            },
-            OpinionOutcome::Ok {
-                opinion: PersonaOpinion {
-                    persona: PersonaId::Repro,
-                    stance: Stance::Support,
-                    confidence: 60,
-                    reason: "ok".into(),
-                },
-            },
-            OpinionOutcome::Failed {
-                persona: PersonaId::Repro,
-                message: "timeout".into(),
-            },
-        ];
-
-        assert_eq!(aggregate_opinions(&outcomes), ReviewVerdict::Incomplete);
     }
 }

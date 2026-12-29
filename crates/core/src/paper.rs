@@ -1,14 +1,13 @@
-//! 论文领域模型
+//! Paper domain models.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-/// 论文来源
+/// Origin of a paper record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Arxiv,
-    SemanticScholar,
     OpenAlex,
     Local,
 }
@@ -17,14 +16,13 @@ impl Source {
     pub fn as_str(&self) -> &'static str {
         match self {
             Source::Arxiv => "arxiv",
-            Source::SemanticScholar => "semantic_scholar",
             Source::OpenAlex => "openalex",
             Source::Local => "local",
         }
     }
 }
 
-/// 一篇论文
+/// A single academic paper.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Paper {
     pub id: String,

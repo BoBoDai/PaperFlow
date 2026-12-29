@@ -5,8 +5,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use paperflow_core::{
-    Answer, Error, OpinionRequest, Paper, PersonaAnswer, PersonaChatRequest, PersonaId,
-    PersonaOpinion, PersonaReview, QaRequest, Result, Summary, Translation,
+    Answer, Error, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary, Translation,
 };
 
 use super::config::{LlmConfig, normalize_base_url};
@@ -15,13 +14,13 @@ use super::error::{
     request_id_from_headers, transport_error,
 };
 use super::parsing::{
-    parse_answer, parse_chat_content, parse_keywords, parse_models_response, parse_persona_answer,
-    parse_persona_opinion, parse_persona_review, parse_summary_text, parse_translation,
+    parse_answer, parse_chat_content, parse_keywords, parse_models_response, parse_persona_review,
+    parse_summary_text, parse_translation,
 };
 use super::profiles::{ThinkingFormat, ThinkingMode};
 use super::prompts::{
-    KEYWORDS_SYSTEM_PROMPT, build_qa_messages, persona_chat_messages, persona_opinion_messages,
-    persona_review_messages, summary_messages, translate_messages,
+    KEYWORDS_SYSTEM_PROMPT, build_qa_messages, persona_review_messages, summary_messages,
+    translate_messages,
 };
 use super::streaming::{AnswerStream, StreamChunk, Utf8StreamDecoder, next_sse_event};
 use super::{LlmProvider, ReviewProvider};
@@ -547,56 +546,6 @@ impl ReviewProvider for OpenAiCompatibleClient {
             .await?;
 
         parse_persona_review(&content, persona, config.model.trim())
-    }
-
-    async fn persona_chat_stream(
-        &self,
-        request: &PersonaChatRequest,
-        on_delta: &mut (dyn FnMut(String) + Send),
-    ) -> Result<PersonaAnswer> {
-        let config = self.current_config()?;
-        tracing::info!(
-            id = %request.paper.id,
-            persona = request.persona.as_str(),
-            model = %config.model,
-            "streaming persona answer"
-        );
-
-        let content = self
-            .stream_chat(
-                &config,
-                persona_chat_messages(request),
-                4096,
-                Duration::from_secs(300),
-                on_delta,
-                0.6,
-            )
-            .await?;
-
-        parse_persona_answer(&content, config.model.trim())
-    }
-
-    async fn persona_opinion(&self, request: &OpinionRequest) -> Result<PersonaOpinion> {
-        let config = self.current_config()?;
-        tracing::info!(
-            id = %request.paper.id,
-            persona = request.persona.as_str(),
-            model = %config.model,
-            "collecting persona opinion"
-        );
-
-        let content = self
-            .chat(
-                &config,
-                persona_opinion_messages(request),
-                2_048,
-                Duration::from_secs(90),
-                true,
-                0.2,
-            )
-            .await?;
-
-        parse_persona_opinion(&content, request.persona)
     }
 }
 
