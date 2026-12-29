@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Tauri v2 + Rust](https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React-orange)
 
-**克制高效的科研精读器与实时热点跟踪工具** —— 基于 **Tauri v2 + Rust + React 19** 构建，安装包仅约 **9.8 MB**，无需配置 Python、Docker 或任何后台服务，下载即用。
+**克制高效的科研精读器与实时热点跟踪工具** —— 基于 **Tauri v2 + Rust + React 19** 构建的原生桌面应用，下载安装即用。
 
 ![PaperFlow 界面预览](docs/screenshots/feed.png)
 

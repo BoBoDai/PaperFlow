@@ -7,7 +7,7 @@ English | [简体中文](README.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Tauri v2 + Rust](https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React-orange)
 
-**A fast, restrained, single-binary research reader and real-time paper discovery desktop app** — built with **Tauri v2 + Rust + React 19**. Ships as a ~**9.8 MB** standalone native app with **zero Python, Docker, or background server setup**.
+**A fast, restrained desktop app for deep paper reading and real-time research discovery** — built natively with **Tauri v2 + Rust + React 19**, ready out of the box.
 
 ![PaperFlow Preview](docs/screenshots/feed.png)
 

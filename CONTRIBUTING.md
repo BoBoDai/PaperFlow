@@ -4,9 +4,9 @@ Thank you for your interest in contributing to PaperFlow! Whether you are fixing
 
 ## Project Philosophy
 
-PaperFlow aims to stay a **restrained, fast, single-binary research reader and paper discovery tool**:
+PaperFlow aims to stay a **restrained, fast, local-first research reader and paper discovery desktop app**:
 
-- Zero Python, Docker, or background server setup required.
+- Self-contained native desktop experience with zero external runtime setup.
 - Strict layered Rust architecture (`core` → `adapters` → `usecases` → `src-tauri` → `ui`).
 - Read [`docs/architecture.md`](docs/architecture.md) and [`docs/decisions.md`](docs/decisions.md) before proposing architectural changes.
 
