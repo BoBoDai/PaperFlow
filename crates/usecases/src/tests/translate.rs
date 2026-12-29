@@ -5,7 +5,7 @@ use paperflow_core::{Error, TranslateRequest};
 fn request(text: &str) -> TranslateRequest {
     TranslateRequest {
         text: text.into(),
-        language: paperflow_core::OutputLanguage::Zh,
+        language: paperflow_core::TranslationLanguage::ZhCn,
     }
 }
 

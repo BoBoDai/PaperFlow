@@ -72,7 +72,7 @@ export default function PdfPane({
   onPageText,
   getPageText,
 }: PdfPaneProps) {
-  const { locale, t } = useI18n();
+  const { translationLanguage, t } = useI18n();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pageSlotRefs = useRef(new Map<number, HTMLDivElement>());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -103,7 +103,7 @@ export default function PdfPane({
     doc,
     numPages,
     page,
-    locale,
+    translationLanguage,
   );
 
   // Measure page 1 dimensions immediately so placeholder heights match the real PDF.

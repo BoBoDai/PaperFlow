@@ -9,7 +9,7 @@ use std::future::Future;
 use std::time::{Duration, Instant};
 
 use paperflow_core::{
-    Error, OutputLanguage, PageTranslation, Result, TranslateBlockInput, TranslatedBlock,
+    Error, PageTranslation, Result, TranslateBlockInput, TranslatedBlock, TranslationLanguage,
 };
 use tokio::sync::Mutex;
 
@@ -31,7 +31,7 @@ pub trait FastBlockTranslator: Send + Sync {
     fn translate_blocks_stream<F>(
         &self,
         blocks: &[TranslateBlockInput],
-        language: OutputLanguage,
+        language: TranslationLanguage,
         on_block: F,
     ) -> impl Future<Output = Result<(Vec<TranslatedBlock>, String)>> + Send
     where
@@ -178,14 +178,15 @@ impl GoogleFastTranslator {
         parse_gtx_response(&raw)
     }
 
-    async fn send_mymemory_single(&self, text: &str, language: OutputLanguage) -> Result<String> {
+    async fn send_mymemory_single(
+        &self,
+        text: &str,
+        language: TranslationLanguage,
+    ) -> Result<String> {
         self.throttle().await;
 
         // MyMemory caps single queries at ~500 bytes; split long paragraphs by sentence cleanly.
-        let langpair = match language {
-            OutputLanguage::Zh => "en|zh-CN",
-            OutputLanguage::En => "zh-CN|en",
-        };
+        let langpair = language.mymemory_langpair();
         let chunks = split_short_chunks(text, 420);
         let mut parts = Vec::with_capacity(chunks.len());
 
@@ -218,12 +219,9 @@ impl GoogleFastTranslator {
     async fn translate_batch(
         &self,
         batch: &[TranslateBlockInput],
-        language: OutputLanguage,
+        language: TranslationLanguage,
     ) -> Result<Vec<TranslatedBlock>> {
-        let target_lang = match language {
-            OutputLanguage::Zh => "zh-CN",
-            OutputLanguage::En => "en",
-        };
+        let target_lang = language.google_code();
 
         // Tier 1: Single batched request on Chrome's `clients5` endpoint (1 req for 10 blocks!).
         match self.send_clients5_batch(batch, target_lang).await {
@@ -288,7 +286,7 @@ impl FastBlockTranslator for GoogleFastTranslator {
     async fn translate_blocks_stream<F>(
         &self,
         blocks: &[TranslateBlockInput],
-        language: OutputLanguage,
+        language: TranslationLanguage,
         mut on_block: F,
     ) -> Result<(Vec<TranslatedBlock>, String)>
     where
@@ -551,7 +549,7 @@ mod tests {
         let start = std::time::Instant::now();
         let mut streamed_ids = Vec::new();
         let (translated, model) = client
-            .translate_blocks_stream(&blocks, OutputLanguage::Zh, |block| {
+            .translate_blocks_stream(&blocks, TranslationLanguage::ZhCn, |block| {
                 streamed_ids.push(block.id);
             })
             .await

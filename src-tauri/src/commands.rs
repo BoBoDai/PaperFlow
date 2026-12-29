@@ -16,8 +16,8 @@ use paperflow_core::{
     CitationGraph, FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, PageTranslation,
     PageTranslationEngine, Paper, PaperNote, PaperState, QaRequest, QaResponse, ReviewContext,
     ReviewRequest, ReviewResult, SearchResponse, Source, Summary, TranslatePageRequest,
-    TranslateRequest, TranslatedBlock, Translation, TrendingPeriod, TrendingResponse,
-    TrendingSource,
+    TranslateRequest, TranslatedBlock, Translation, TranslationLanguage, TrendingPeriod,
+    TrendingResponse, TrendingSource,
 };
 use tauri::State;
 
@@ -461,7 +461,7 @@ impl PageTranslationProvider for FixedConfigPageTranslator<'_> {
     async fn translate_blocks_stream(
         &self,
         blocks: &[paperflow_core::TranslateBlockInput],
-        language: OutputLanguage,
+        language: TranslationLanguage,
         on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
     ) -> paperflow_core::Result<(Vec<TranslatedBlock>, String)> {
         self.client
@@ -490,7 +490,7 @@ fn page_translation_cache_model(
 pub async fn get_cached_page_translations(
     state: State<'_, AppState>,
     paper_id: String,
-    language: Option<OutputLanguage>,
+    language: Option<TranslationLanguage>,
     engine: Option<PageTranslationEngine>,
     provider_id: Option<String>,
 ) -> IpcResult<Vec<PageTranslation>> {
@@ -514,7 +514,7 @@ pub async fn get_cached_page_translations(
 pub async fn clear_cached_page_translations(
     state: State<'_, AppState>,
     paper_id: String,
-    language: Option<OutputLanguage>,
+    language: Option<TranslationLanguage>,
     engine: Option<PageTranslationEngine>,
     provider_id: Option<String>,
 ) -> IpcResult<()> {

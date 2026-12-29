@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use paperflow_core::{
     Answer, Error, OutputLanguage, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary,
-    TranslateBlockInput, TranslatedBlock, Translation,
+    TranslateBlockInput, TranslatedBlock, Translation, TranslationLanguage,
 };
 
 use super::cli::{cli_suggested_models, cli_test_connection, run_cli_prompt};
@@ -493,7 +493,7 @@ impl LlmProvider for OpenAiCompatibleClient {
         parse_answer(&content, &config.cache_model_key())
     }
 
-    async fn translate_text(&self, text: &str, language: OutputLanguage) -> Result<Translation> {
+    async fn translate_text(&self, text: &str, language: TranslationLanguage) -> Result<Translation> {
         let config = self.current_config()?;
         tracing::info!(
             chars = text.chars().count(),
@@ -518,7 +518,7 @@ impl LlmProvider for OpenAiCompatibleClient {
     async fn translate_text_stream(
         &self,
         text: &str,
-        language: OutputLanguage,
+        language: TranslationLanguage,
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Translation> {
         let config = self.current_config()?;
@@ -581,7 +581,7 @@ impl OpenAiCompatibleClient {
         &self,
         config: &LlmConfig,
         blocks: &[TranslateBlockInput],
-        language: OutputLanguage,
+        language: TranslationLanguage,
         on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
     ) -> Result<(Vec<TranslatedBlock>, String)> {
         let model = config.cache_model_key();
@@ -630,7 +630,7 @@ impl PageTranslationProvider for OpenAiCompatibleClient {
     async fn translate_blocks_stream(
         &self,
         blocks: &[TranslateBlockInput],
-        language: OutputLanguage,
+        language: TranslationLanguage,
         on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
     ) -> Result<(Vec<TranslatedBlock>, String)> {
         let config = self.current_config()?;

@@ -78,7 +78,7 @@ export default function AiPanel({
   getPageText,
   getFullText,
 }: AiPanelProps) {
-  const { locale, t } = useI18n();
+  const { locale, translationLanguage, t } = useI18n();
   const [tab, setTab] = useState<AiPanelTab>(initialTab);
   const [draftQuote, setDraftQuote] = useState('');
   const [draftQuotePage, setDraftQuotePage] = useState<number | null>(null);
@@ -346,7 +346,7 @@ export default function AiPanel({
 
     const requestId = ++translateRequestIdRef.current;
     const id = messageId();
-    const cacheKey = `${locale}::${text}`;
+    const cacheKey = `${translationLanguage}::${text}`;
     const cached = translationCache.current.get(cacheKey);
 
     setTab('chat');
@@ -377,7 +377,7 @@ export default function AiPanel({
 
     try {
       const translation = await translateTextStream(
-        { text, language: locale },
+        { text, language: translationLanguage },
         (delta) => {
           if (requestId !== translateRequestIdRef.current) return;
           setMessages((current) =>

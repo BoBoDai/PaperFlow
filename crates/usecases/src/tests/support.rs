@@ -5,7 +5,7 @@ use chrono::Utc;
 use paperflow_adapters::{LlmProvider, PaperSearch, ReviewProvider};
 use paperflow_core::{
     Answer, Error, OutputLanguage, Paper, PersonaId, PersonaReview, QaRequest, Result, Source,
-    Stance, Summary, Translation,
+    Stance, Summary, Translation, TranslationLanguage,
 };
 
 use crate::App;
@@ -348,7 +348,11 @@ impl LlmProvider for FakeLlm {
         Ok(answer)
     }
 
-    async fn translate_text(&self, _text: &str, _language: OutputLanguage) -> Result<Translation> {
+    async fn translate_text(
+        &self,
+        _text: &str,
+        _language: TranslationLanguage,
+    ) -> Result<Translation> {
         self.text_translate_calls.fetch_add(1, Ordering::SeqCst);
 
         if self.fail_text_translation {
@@ -366,7 +370,7 @@ impl LlmProvider for FakeLlm {
     async fn translate_text_stream(
         &self,
         text: &str,
-        language: OutputLanguage,
+        language: TranslationLanguage,
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Translation> {
         let translation = self.translate_text(text, language).await?;

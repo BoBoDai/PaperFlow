@@ -193,7 +193,7 @@ fn chunk_blocks(
 #[cfg(test)]
 mod page_tests {
     use super::*;
-    use paperflow_core::{OutputLanguage, PageTranslationEngine, TranslatedBlock};
+    use paperflow_core::{PageTranslationEngine, TranslatedBlock, TranslationLanguage};
     use std::sync::Mutex;
 
     struct FakePageLlm {
@@ -204,7 +204,7 @@ mod page_tests {
         async fn translate_blocks_stream(
             &self,
             blocks: &[TranslateBlockInput],
-            _language: OutputLanguage,
+            _language: TranslationLanguage,
             on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
         ) -> Result<(Vec<TranslatedBlock>, String)> {
             self.batch_sizes.lock().unwrap().push(blocks.len());
@@ -229,7 +229,7 @@ mod page_tests {
         async fn translate_blocks_stream<F>(
             &self,
             blocks: &[TranslateBlockInput],
-            _language: OutputLanguage,
+            _language: TranslationLanguage,
             mut on_block: F,
         ) -> Result<(Vec<TranslatedBlock>, String)>
         where
@@ -271,7 +271,7 @@ mod page_tests {
                     paper_id: "p1".into(),
                     page: 0,
                     blocks: vec![],
-                    language: OutputLanguage::Zh,
+                    language: TranslationLanguage::ZhCn,
                     engine: PageTranslationEngine::Fast,
                     provider_id: None,
                 },
@@ -292,7 +292,7 @@ mod page_tests {
                         id: 1,
                         text: "   ".into(),
                     }],
-                    language: OutputLanguage::Zh,
+                    language: TranslationLanguage::ZhCn,
                     engine: PageTranslationEngine::Fast,
                     provider_id: None,
                 },
@@ -322,7 +322,7 @@ mod page_tests {
                             text: "World".into(),
                         },
                     ],
-                    language: OutputLanguage::Zh,
+                    language: TranslationLanguage::ZhCn,
                     engine: PageTranslationEngine::Fast,
                     provider_id: None,
                 },
@@ -354,7 +354,7 @@ mod page_tests {
                         },
                         TranslateBlockInput { id: 3, text: big },
                     ],
-                    language: OutputLanguage::En,
+                    language: TranslationLanguage::En,
                     engine: PageTranslationEngine::Llm,
                     provider_id: None,
                 },

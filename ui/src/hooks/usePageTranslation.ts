@@ -14,8 +14,8 @@ import { ipcErrorMessage } from '../lib/ipcError';
 import { extractPageBlocks, type PdfTextBlock } from '../lib/pdfBlocks';
 import type {
   LlmProviderView,
-  OutputLanguage,
   PageTranslationEngine,
+  TranslationLanguage,
 } from '../types';
 
 export type PdfViewMode = 'original' | 'overlay' | 'bilingual';
@@ -74,7 +74,7 @@ export function usePageTranslation(
   doc: PDFDocumentProxy | null,
   numPages: number,
   currentPage: number,
-  language: OutputLanguage,
+  language: TranslationLanguage,
 ) {
   const [viewMode, setViewMode] = useState<PdfViewMode>('original');
   const [engineChoice, setEngineChoiceState] = useState<string>(loadSavedChoice);

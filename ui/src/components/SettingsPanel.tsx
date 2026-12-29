@@ -17,7 +17,7 @@ import {
 } from '../api/ipc';
 import { useI18n } from '../hooks/useI18n';
 import { useTheme } from '../hooks/useTheme';
-import type { Locale } from '../lib/i18n';
+import { TRANSLATION_LANGUAGES, type Locale } from '../lib/i18n';
 import { formatLlmError, ipcErrorMessage } from '../lib/ipcError';
 import { reorderList } from '../lib/list';
 import { THEME_ORDER } from '../lib/theme';
@@ -33,6 +33,7 @@ import type {
   ProviderProfileInfo,
   ThinkingFormat,
   ThinkingMode,
+  TranslationLanguage,
 } from '../types';
 
 interface SettingsPanelProps {
@@ -97,7 +98,13 @@ export default function SettingsPanel({
   onClose,
   onSaved,
 }: SettingsPanelProps) {
-  const { locale, setLocale, t } = useI18n();
+  const {
+    locale,
+    setLocale,
+    translationLanguage,
+    setTranslationLanguage,
+    t,
+  } = useI18n();
   const { theme, setTheme } = useTheme();
   const [settings, setSettings] = useState<LlmSettingsView | null>(null);
   const [catalog, setCatalog] = useState<ProviderProfileInfo[]>([]);
@@ -888,6 +895,32 @@ export default function SettingsPanel({
                     >
                       <option value="zh">{t.languageZhOption}</option>
                       <option value="en">{t.languageEnOption}</option>
+                    </select>
+                  </label>
+
+                  <label className="flex items-start justify-between gap-4 border-t border-border pt-3">
+                    <span className="min-w-0">
+                      <span className="block text-[13px]">
+                        {t.translationLanguageLabel}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-relaxed text-fg-dim">
+                        {t.translationLanguageDesc}
+                      </span>
+                    </span>
+                    <select
+                      className={`${selectClass} w-[180px] flex-none`}
+                      value={translationLanguage}
+                      onChange={(event) =>
+                        setTranslationLanguage(
+                          event.target.value as TranslationLanguage,
+                        )
+                      }
+                    >
+                      {TRANSLATION_LANGUAGES.map((lang) => (
+                        <option key={lang} value={lang}>
+                          {t.translationLanguageName(lang)}
+                        </option>
+                      ))}
                     </select>
                   </label>
                 </SettingsCard>

@@ -5,11 +5,16 @@ import { describe, it } from 'node:test';
 
 import {
   LOCALE_KEY,
+  TRANSLATION_LANGUAGES,
+  TRANSLATION_LANG_KEY,
   detectSystemLocale,
+  detectSystemTranslationLanguage,
   formatHealthMessage,
   loadLocale,
+  loadTranslationLanguage,
   messages,
   saveLocale,
+  saveTranslationLanguage,
 } from '../src/lib/i18n.ts';
 import { formatRelativeDate } from '../src/lib/papers.ts';
 
@@ -117,6 +122,7 @@ describe('i18n dictionaries and negative guards', () => {
       en.translatingPageNotice(4),
       en.pdfPageBadge(4),
       en.translateEngineProviderOption('MiniMax'),
+      ...TRANSLATION_LANGUAGES.map((lang) => en.translationLanguageName(lang)),
       formatHealthMessage('paperflow 0.1.0 就绪', 'en'),
     ];
 
@@ -156,6 +162,18 @@ describe('i18n dictionaries and negative guards', () => {
     assert.equal(detectSystemLocale('ja-JP'), 'en');
     assert.equal(detectSystemLocale(undefined), 'zh');
 
+    assert.equal(detectSystemTranslationLanguage('zh-CN'), 'zh-CN');
+    assert.equal(detectSystemTranslationLanguage('zh-TW'), 'zh-TW');
+    assert.equal(detectSystemTranslationLanguage('zh-Hant-HK'), 'zh-TW');
+    assert.equal(detectSystemTranslationLanguage('ja-JP'), 'ja');
+    assert.equal(detectSystemTranslationLanguage('ko-KR'), 'ko');
+    assert.equal(detectSystemTranslationLanguage('de-DE'), 'de');
+    assert.equal(detectSystemTranslationLanguage('fr-FR'), 'fr');
+    assert.equal(detectSystemTranslationLanguage('es-ES'), 'es');
+    assert.equal(detectSystemTranslationLanguage('en-US'), 'en');
+    assert.equal(detectSystemTranslationLanguage('pt-BR'), 'en');
+    assert.equal(detectSystemTranslationLanguage(undefined), 'zh-CN');
+
     const store = new Map<string, string>();
     const originalStorage = globalThis.localStorage;
     const originalNavDesc = Object.getOwnPropertyDescriptor(
@@ -189,6 +207,14 @@ describe('i18n dictionaries and negative guards', () => {
 
       store.set(LOCALE_KEY, 'fr');
       assert.equal(loadLocale(), 'zh');
+
+      setNavLang('ja-JP');
+      assert.equal(loadTranslationLanguage(), 'ja');
+      saveTranslationLanguage('de');
+      assert.equal(store.get(TRANSLATION_LANG_KEY), 'de');
+      assert.equal(loadTranslationLanguage(), 'de');
+      store.set(TRANSLATION_LANG_KEY, 'invalid');
+      assert.equal(loadTranslationLanguage(), 'ja');
     } finally {
       Object.defineProperty(globalThis, 'localStorage', {
         configurable: true,

@@ -18,7 +18,7 @@ mod tests;
 
 use paperflow_core::{
     Answer, OutputLanguage, Paper, PersonaId, PersonaReview, QaRequest, Result, Summary,
-    TranslateBlockInput, TranslatedBlock, Translation,
+    TranslateBlockInput, TranslatedBlock, Translation, TranslationLanguage,
 };
 
 pub use client::OpenAiCompatibleClient;
@@ -71,11 +71,11 @@ pub trait LlmProvider {
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Answer>;
 
-    async fn translate_text(&self, text: &str, language: OutputLanguage) -> Result<Translation>;
+    async fn translate_text(&self, text: &str, language: TranslationLanguage) -> Result<Translation>;
     async fn translate_text_stream(
         &self,
         text: &str,
-        language: OutputLanguage,
+        language: TranslationLanguage,
         on_delta: &mut (dyn FnMut(String) + Send),
     ) -> Result<Translation>;
 }
@@ -101,7 +101,7 @@ pub trait PageTranslationProvider {
     async fn translate_blocks_stream(
         &self,
         blocks: &[TranslateBlockInput],
-        language: OutputLanguage,
+        language: TranslationLanguage,
         on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
     ) -> Result<(Vec<TranslatedBlock>, String)>;
 }

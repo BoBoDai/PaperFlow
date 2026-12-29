@@ -28,7 +28,7 @@ pub use review::{
 pub use summary::Summary;
 pub use translate::{
     PageTranslation, PageTranslationEngine, TranslateBlockInput, TranslatePageRequest,
-    TranslateRequest, TranslatedBlock, Translation,
+    TranslateRequest, TranslatedBlock, Translation, TranslationLanguage,
 };
 
 /// Target output language for LLM-generated summaries, Q&A, reviews, and translations.

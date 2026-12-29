@@ -228,6 +228,15 @@ export interface ConnectionTestResult {
 }
 
 export type OutputLanguage = 'zh' | 'en';
+export type TranslationLanguage =
+  | 'zh-CN'
+  | 'zh-TW'
+  | 'en'
+  | 'ja'
+  | 'ko'
+  | 'de'
+  | 'fr'
+  | 'es';
 
 export type QaScope = 'selection' | 'current_page' | 'full_paper';
 export type QaRole = 'user' | 'assistant';
@@ -263,7 +272,7 @@ export interface QaResponse {
 /** 对应 `paperflow_core::TranslateRequest` */
 export interface TranslateRequest {
   text: string;
-  language?: OutputLanguage;
+  language?: TranslationLanguage;
 }
 
 /** 对应 `paperflow_core::Translation` */
@@ -293,7 +302,7 @@ export interface TranslatePageRequest {
   paper_id: string;
   page: number;
   blocks: TranslateBlockInput[];
-  language?: OutputLanguage;
+  language?: TranslationLanguage;
   engine?: PageTranslationEngine;
   provider_id?: string | null;
 }

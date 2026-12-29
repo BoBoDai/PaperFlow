@@ -10,16 +10,21 @@ import {
 
 import {
   loadLocale,
+  loadTranslationLanguage,
   messages,
   saveLocale,
+  saveTranslationLanguage,
   type Locale,
   type Messages,
 } from '../lib/i18n';
+import type { TranslationLanguage } from '../types';
 
 interface I18nContextValue {
   locale: Locale;
   setLocale: (locale: Locale) => void;
   toggleLocale: () => void;
+  translationLanguage: TranslationLanguage;
+  setTranslationLanguage: (language: TranslationLanguage) => void;
   t: Messages;
 }
 
@@ -27,11 +32,15 @@ const I18nContext = createContext<I18nContextValue>({
   locale: 'zh',
   setLocale: () => {},
   toggleLocale: () => {},
+  translationLanguage: 'zh-CN',
+  setTranslationLanguage: () => {},
   t: messages.zh,
 });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(() => loadLocale());
+  const [translationLanguage, setTranslationLanguageState] =
+    useState<TranslationLanguage>(() => loadTranslationLanguage());
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
@@ -46,6 +55,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const setTranslationLanguage = useCallback((next: TranslationLanguage) => {
+    setTranslationLanguageState(next);
+    saveTranslationLanguage(next);
+  }, []);
+
   useEffect(() => {
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   }, [locale]);
@@ -55,9 +69,17 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       locale,
       setLocale,
       toggleLocale,
+      translationLanguage,
+      setTranslationLanguage,
       t: messages[locale],
     }),
-    [locale, setLocale, toggleLocale],
+    [
+      locale,
+      setLocale,
+      toggleLocale,
+      translationLanguage,
+      setTranslationLanguage,
+    ],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

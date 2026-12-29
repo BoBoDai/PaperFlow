@@ -1260,11 +1260,11 @@ mod tests {
     fn caches_and_isolates_page_translations_by_model_and_language() {
         let store = SqlitePaperStore::open_in_memory().expect("store should open");
         let zh_ver = paperflow_core::PageTranslation::prompt_version_for(
-            paperflow_core::OutputLanguage::Zh,
+            paperflow_core::TranslationLanguage::ZhCn,
             paperflow_core::PageTranslationEngine::Fast,
         );
         let en_ver = paperflow_core::PageTranslation::prompt_version_for(
-            paperflow_core::OutputLanguage::En,
+            paperflow_core::TranslationLanguage::En,
             paperflow_core::PageTranslationEngine::Fast,
         );
         let p2 = paperflow_core::PageTranslation {

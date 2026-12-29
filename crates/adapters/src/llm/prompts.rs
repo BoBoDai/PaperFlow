@@ -1,7 +1,7 @@
 //! Prompt construction for summaries, translation, Q&A, and critical review.
 
 use paperflow_core::{
-    OutputLanguage, Paper, PersonaId, QaRequest, QaScope, TranslateBlockInput,
+    OutputLanguage, Paper, PersonaId, QaRequest, QaScope, TranslateBlockInput, TranslationLanguage,
 };
 
 const MAX_PROMPT_AUTHORS: usize = 12;
@@ -140,11 +140,20 @@ Rules:
 
 pub(crate) fn translate_blocks_messages(
     blocks: &[TranslateBlockInput],
-    language: OutputLanguage,
+    language: TranslationLanguage,
 ) -> Vec<serde_json::Value> {
     let system = match language {
-        OutputLanguage::Zh => PAGE_BLOCKS_SYSTEM_PROMPT_ZH,
-        OutputLanguage::En => PAGE_BLOCKS_SYSTEM_PROMPT_EN,
+        TranslationLanguage::ZhCn => PAGE_BLOCKS_SYSTEM_PROMPT_ZH.to_string(),
+        TranslationLanguage::En => PAGE_BLOCKS_SYSTEM_PROMPT_EN.to_string(),
+        other => format!(
+            "You are translating extracted text blocks from an academic paper PDF.\n\
+             Translate each block into concise, natural academic {} suitable for in-place display over the original PDF column.\n\
+             Rules:\n\
+             - Preserve every [[id]] marker line verbatim on its own line in ascending order.\n\
+             - Keep technical terms, model names, dataset names, variables, math symbols, citations (e.g. [12], Fig. 2, Eq. 3), and URLs accurate.\n\
+             - Output ONLY the [[id]] lines and translated text. No markdown fences, no JSON, no explanations.",
+            other.prompt_name()
+        ),
     };
     let mut user = String::new();
     for block in blocks {
@@ -161,11 +170,18 @@ pub(crate) fn translate_blocks_messages(
 
 pub(crate) fn translate_messages(
     text: &str,
-    language: OutputLanguage,
+    language: TranslationLanguage,
 ) -> Vec<serde_json::Value> {
     let system = match language {
-        OutputLanguage::Zh => TRANSLATE_SYSTEM_PROMPT_ZH,
-        OutputLanguage::En => TRANSLATE_SYSTEM_PROMPT_EN,
+        TranslationLanguage::ZhCn => TRANSLATE_SYSTEM_PROMPT_ZH.to_string(),
+        TranslationLanguage::En => TRANSLATE_SYSTEM_PROMPT_EN.to_string(),
+        other => format!(
+            "You are an academic paper translator.\n\
+             Translate the user's excerpt into natural, accurate academic {}.\n\
+             Preserve technical terms, mathematical notation, and citations accurately.\n\
+             Reply with plain translated text only—no markdown fences or commentary.",
+            other.prompt_name()
+        ),
     };
 
     vec![

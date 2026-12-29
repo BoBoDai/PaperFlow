@@ -35,6 +35,7 @@ import type {
   TranslateRequest,
   TranslatedBlock,
   Translation,
+  TranslationLanguage,
   TrendingPeriod,
   TrendingResponse,
   TrendingSource,
@@ -301,7 +302,7 @@ export async function getCachedReview(
 
 export async function getCachedPageTranslations(
   paperId: string,
-  language: OutputLanguage = 'zh',
+  language: TranslationLanguage = 'zh-CN',
   engine: PageTranslationEngine = 'fast',
   providerId: string | null = null,
 ): Promise<PageTranslation[]> {
@@ -315,7 +316,7 @@ export async function getCachedPageTranslations(
 
 export async function clearCachedPageTranslations(
   paperId: string,
-  language: OutputLanguage = 'zh',
+  language: TranslationLanguage = 'zh-CN',
   engine: PageTranslationEngine = 'fast',
   providerId: string | null = null,
 ): Promise<void> {

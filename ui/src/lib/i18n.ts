@@ -6,6 +6,7 @@ import type {
   Source,
   Stance,
   ThinkingMode,
+  TranslationLanguage,
   TrendingPeriod,
   TrendingSource,
 } from '../types';
@@ -14,10 +15,37 @@ import type { ThemeMode } from './theme';
 export type Locale = 'zh' | 'en';
 
 export const LOCALE_KEY = 'paperflow.locale.v1';
+export const TRANSLATION_LANG_KEY = 'paperflow.translationLang.v1';
+
+export const TRANSLATION_LANGUAGES: readonly TranslationLanguage[] = [
+  'zh-CN',
+  'zh-TW',
+  'en',
+  'ja',
+  'ko',
+  'de',
+  'fr',
+  'es',
+];
 
 export function detectSystemLocale(lang?: string | null): Locale {
   if (!lang) return 'zh';
   return /^zh\b/i.test(lang) ? 'zh' : 'en';
+}
+
+export function detectSystemTranslationLanguage(
+  lang?: string | null,
+): TranslationLanguage {
+  if (!lang) return 'zh-CN';
+  const normalized = lang.trim().toLowerCase();
+  if (/^zh[-_](hant|tw|hk|mo)\b/.test(normalized)) return 'zh-TW';
+  if (/^zh\b/.test(normalized)) return 'zh-CN';
+  if (/^ja\b/.test(normalized)) return 'ja';
+  if (/^ko\b/.test(normalized)) return 'ko';
+  if (/^de\b/.test(normalized)) return 'de';
+  if (/^fr\b/.test(normalized)) return 'fr';
+  if (/^es\b/.test(normalized)) return 'es';
+  return 'en';
 }
 
 export function loadLocale(): Locale {
@@ -35,6 +63,31 @@ export function loadLocale(): Locale {
 export function saveLocale(locale: Locale): void {
   try {
     localStorage.setItem(LOCALE_KEY, locale);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+export function loadTranslationLanguage(): TranslationLanguage {
+  try {
+    const raw = localStorage.getItem(TRANSLATION_LANG_KEY);
+    if (
+      raw &&
+      (TRANSLATION_LANGUAGES as readonly string[]).includes(raw)
+    ) {
+      return raw as TranslationLanguage;
+    }
+  } catch {
+    // Storage may be unavailable; fall back to system language detection.
+  }
+  const navLang =
+    typeof navigator !== 'undefined' ? navigator.language : undefined;
+  return detectSystemTranslationLanguage(navLang);
+}
+
+export function saveTranslationLanguage(lang: TranslationLanguage): void {
+  try {
+    localStorage.setItem(TRANSLATION_LANG_KEY, lang);
   } catch {
     // Ignore storage failures.
   }
@@ -329,6 +382,9 @@ export interface Messages {
   languageCardDesc: string;
   interfaceLanguageLabel: string;
   interfaceLanguageDesc: string;
+  translationLanguageLabel: string;
+  translationLanguageDesc: string;
+  translationLanguageName: (lang: TranslationLanguage) => string;
   languageZhOption: string;
   languageEnOption: string;
   appearanceCardTitle: string;
@@ -729,7 +785,30 @@ const zh: Messages = {
   languageCardTitle: '界面语言',
   languageCardDesc: '切换应用界面显示语言，修改后立即生效。',
   interfaceLanguageLabel: '显示语言',
-  interfaceLanguageDesc: '控制导航、阅读器工具栏、审稿面板与设置页文案。',
+  interfaceLanguageDesc: '控制导航、阅读器工具栏、摘要与审稿面板的显示语言。',
+  translationLanguageLabel: '翻译目标语言',
+  translationLanguageDesc:
+    '控制 PDF 原版全文翻译与划词翻译的目标语言，首次启动自动感应系统语言。',
+  translationLanguageName: (lang) => {
+    switch (lang) {
+      case 'zh-CN':
+        return '简体中文';
+      case 'zh-TW':
+        return '繁體中文';
+      case 'en':
+        return 'English';
+      case 'ja':
+        return '日本語';
+      case 'ko':
+        return '한국어';
+      case 'de':
+        return 'Deutsch';
+      case 'fr':
+        return 'Français';
+      case 'es':
+        return 'Español';
+    }
+  },
   languageZhOption: '简体中文',
   languageEnOption: 'English',
   appearanceCardTitle: '界面样式',
@@ -1173,7 +1252,30 @@ const en: Messages = {
   languageCardDesc: 'Switch the interface language; changes apply immediately.',
   interfaceLanguageLabel: 'Display language',
   interfaceLanguageDesc:
-    'Applies to navigation, PDF reader controls, review panel, and settings.',
+    'Applies to navigation, PDF reader controls, summaries, reviews, and settings.',
+  translationLanguageLabel: 'Translation language',
+  translationLanguageDesc:
+    'Target language for PDF page and selection translation (auto-detected on first launch).',
+  translationLanguageName: (lang) => {
+    switch (lang) {
+      case 'zh-CN':
+        return 'Simplified Chinese';
+      case 'zh-TW':
+        return 'Traditional Chinese';
+      case 'en':
+        return 'English';
+      case 'ja':
+        return 'Japanese';
+      case 'ko':
+        return 'Korean';
+      case 'de':
+        return 'German';
+      case 'fr':
+        return 'French';
+      case 'es':
+        return 'Spanish';
+    }
+  },
   languageZhOption: 'Simplified Chinese (简体中文)',
   languageEnOption: 'English',
   appearanceCardTitle: 'Appearance',
