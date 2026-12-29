@@ -4,6 +4,7 @@ import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import {
   buildPdfTextBlocks,
   clamp01,
+  type NormalizedRect,
   type PdfBlockKind,
   type PdfTextBlock,
   type RawPdfTextItem,
@@ -12,6 +13,7 @@ import { pdfjs } from './pdfjs';
 
 export {
   buildPdfTextBlocks,
+  type NormalizedRect,
   type PdfBlockKind,
   type PdfTextBlock,
   type RawPdfTextItem,
@@ -41,6 +43,11 @@ export async function extractPageBlocks(
   const pageHeight = Math.max(1, viewport.height);
   const rawItems: RawPdfTextItem[] = [];
 
+  const styles = (content.styles ?? {}) as Record<
+    string,
+    { fontFamily?: string } | undefined
+  >;
+
   for (const item of content.items) {
     if (!isTextItem(item)) continue;
     const text = item.str;
@@ -63,10 +70,11 @@ export async function extractPageBlocks(
       Math.hypot(c, d) || Math.abs(item.height) || Math.hypot(a, b) || 10;
     const widthPx = Math.max(item.width, fontPx * 0.25);
 
+    // Pad slightly vertically to cleanly capture ascenders and descenders (g/y/p/q).
     const left = clamp01(tx / pageWidth);
     const right = clamp01((tx + widthPx) / pageWidth);
-    const top = clamp01((ty - fontPx * 0.85) / pageHeight);
-    const bottom = clamp01((ty + fontPx * 0.22) / pageHeight);
+    const top = clamp01((ty - fontPx * 0.9) / pageHeight);
+    const bottom = clamp01((ty + fontPx * 0.28) / pageHeight);
     const fontHeight = Math.max(0.004, fontPx / pageHeight);
 
     if (right <= left || bottom <= top) continue;
@@ -78,6 +86,8 @@ export async function extractPageBlocks(
       bottom,
       fontHeight,
       text,
+      fontName: item.fontName,
+      fontFamily: styles[item.fontName]?.fontFamily,
     });
   }
 

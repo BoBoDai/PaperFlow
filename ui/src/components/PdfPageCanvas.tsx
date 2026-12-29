@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { useI18n } from '../hooks/useI18n';
 import type { PdfTextBlock } from '../lib/pdfBlocks';
 import { pdfjs } from '../lib/pdfjs';
 import { extractPageText } from '../lib/pdfText';
+import {
+  fitBlockTypography,
+  sampleBlockBackground,
+  type SampledBackground,
+} from '../lib/textFit';
 
 interface PdfPageCanvasProps {
   doc: PDFDocumentProxy;
@@ -75,46 +80,6 @@ function clearHighlights(container: HTMLElement) {
   });
 }
 
-/**
- * Estimate a comfortable font size in pixels so the translated paragraph fits
- * cleanly inside its original PDF bounding box without spilling over adjacent
- * columns or figures.
- */
-function computeFittedFontSize(
-  text: string,
-  boxWidthPx: number,
-  boxHeightPx: number,
-  baseFontPx: number,
-  kind: PdfTextBlock['kind'],
-): number {
-  const minFont = Math.max(8.5, baseFontPx * 0.66);
-  const maxFont = Math.min(28, Math.max(10, baseFontPx * 1.04));
-  let font = Math.min(maxFont, Math.max(minFont, baseFontPx * 0.94));
-
-  // Estimate visual em-width: CJK chars ≈ 1.0em, Latin/digits ≈ 0.56em.
-  let emUnits = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    emUnits += code > 0x2e80 ? 1.02 : 0.56;
-  }
-
-  const usableWidth = Math.max(24, boxWidthPx - 4);
-  const lineHeightFactor = kind === 'heading' ? 1.2 : 1.28;
-  const maxUsableHeight = Math.max(font * lineHeightFactor, boxHeightPx + 4);
-
-  // Shrink gradually if estimated wrapped height exceeds the original box.
-  for (let step = 0; step < 6; step += 1) {
-    const charsPerLine = Math.max(1, usableWidth / font);
-    const estimatedLines = Math.ceil(emUnits / charsPerLine);
-    const estimatedHeight = estimatedLines * font * lineHeightFactor;
-    if (estimatedHeight <= maxUsableHeight || font <= minFont) break;
-    const ratio = Math.sqrt(maxUsableHeight / estimatedHeight);
-    font = Math.max(minFont, font * Math.min(0.92, Math.max(0.76, ratio)));
-  }
-
-  return Math.round(font * 10) / 10;
-}
-
 export default function PdfPageCanvas({
   doc,
   pageNumber,
@@ -142,6 +107,7 @@ export default function PdfPageCanvas({
     width: number;
     height: number;
   } | null>(null);
+  const [canvasVersion, setCanvasVersion] = useState(0);
   const [rendering, setRendering] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
 
@@ -168,7 +134,7 @@ export default function PdfPageCanvas({
         const canvas = canvasRef.current;
         if (!canvas) return;
 
-        const context = canvas.getContext('2d');
+        const context = canvas.getContext('2d', { willReadFrequently: true });
         if (!context) {
           throw new Error(t.pdfCanvasError);
         }
@@ -195,6 +161,7 @@ export default function PdfPageCanvas({
         });
         await renderTask.promise;
         if (cancelled) return;
+        setCanvasVersion((v) => v + 1);
 
         const textContent = await pdfPage.getTextContent();
         if (cancelled) return;
@@ -253,12 +220,43 @@ export default function PdfPageCanvas({
 
   const widthPx = renderedSize?.width ?? Math.round(placeholderWidth * scale);
   const heightPx = renderedSize?.height ?? Math.round(placeholderHeight * scale);
-  const hasOverlayBlocks =
-    showOverlay &&
-    blocks &&
-    blocks.length > 0 &&
-    translatedMap &&
-    Object.keys(translatedMap).length > 0;
+
+  // Sample exact page surface colors around each block from the rendered canvas
+  // so masks blend seamlessly into white pages and shaded abstract boxes while
+  // protecting colorful figures/plots from accidental overlays.
+  const sampledBgByBlock = useMemo(() => {
+    const map = new Map<number, SampledBackground>();
+    const canvas = canvasRef.current;
+    if (!showOverlay || !blocks || !canvas || canvasVersion === 0) return map;
+    for (const block of blocks) {
+      map.set(
+        block.id,
+        sampleBlockBackground(canvas, {
+          x: block.x,
+          y: block.y,
+          width: block.width,
+          height: block.height,
+        }),
+      );
+    }
+    return map;
+  }, [showOverlay, blocks, canvasVersion]);
+
+  const visibleBlocks = useMemo(() => {
+    if (!showOverlay || !blocks || !translatedMap) return [];
+    return blocks.filter((block) => {
+      const translated = translatedMap[block.id];
+      if (!translated) return false;
+      // Protect short figure annotations sitting directly over colorful plots/images.
+      const sampled = sampledBgByBlock.get(block.id);
+      if (sampled?.isFigureSurface && block.lineCount <= 2 && block.kind !== 'caption') {
+        return false;
+      }
+      return true;
+    });
+  }, [showOverlay, blocks, translatedMap, sampledBgByBlock]);
+
+  const hasOverlayBlocks = visibleBlocks.length > 0;
 
   return (
     <div
@@ -277,47 +275,96 @@ export default function PdfPageCanvas({
           />
 
           {hasOverlayBlocks && (
-            <div className="pointer-events-none absolute inset-0 z-[4] overflow-hidden">
-              {blocks.map((block) => {
-                const translated = translatedMap[block.id];
-                if (!translated) return null;
+            <>
+              {/* Exact line-by-line erasure masks so figures, formulas, and margins stay untouched. */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-[3] overflow-hidden"
+              >
+                {visibleBlocks.map((block) => {
+                  const bgColor =
+                    sampledBgByBlock.get(block.id)?.color ?? '#ffffff';
+                  const rects =
+                    block.lineRects.length > 0
+                      ? block.lineRects
+                      : [
+                          {
+                            x: block.x,
+                            y: block.y,
+                            width: block.width,
+                            height: block.height,
+                          },
+                        ];
+                  return rects.map((rect, idx) => (
+                    <div
+                      key={`${block.id}-m-${idx}`}
+                      style={{
+                        left: `${Math.max(0, rect.x * 100 - 0.3)}%`,
+                        top: `${Math.max(0, rect.y * 100 - 0.14)}%`,
+                        width: `${Math.min(100, rect.width * 100 + 0.6)}%`,
+                        height: `${rect.height * 100 + 0.28}%`,
+                        backgroundColor: bgColor,
+                      }}
+                      className="absolute"
+                    />
+                  ));
+                })}
+              </div>
 
-                const boxWidthPx = block.width * widthPx;
-                const boxHeightPx = block.height * heightPx;
-                const baseFontPx = block.fontRatio * heightPx;
-                const fontSize = computeFittedFontSize(
-                  translated,
-                  boxWidthPx,
-                  boxHeightPx,
-                  baseFontPx,
-                  block.kind,
-                );
+              {/* Typeset translated blocks clamped to collision-free bounds. */}
+              <div className="pointer-events-none absolute inset-0 z-[4] overflow-hidden">
+                {visibleBlocks.map((block) => {
+                  const translated = translatedMap?.[block.id];
+                  if (!translated) return null;
 
-                return (
-                  <div
-                    key={block.id}
-                    title={block.text}
-                    style={{
-                      left: `${Math.max(0, block.x * 100 - 0.35)}%`,
-                      top: `${Math.max(0, block.y * 100 - 0.15)}%`,
-                      width: `${Math.min(100, block.width * 100 + 0.7)}%`,
-                      minHeight: `${block.height * 100 + 0.35}%`,
-                      fontSize: `${fontSize}px`,
-                      lineHeight: block.kind === 'heading' ? 1.2 : 1.28,
-                    }}
-                    className={`pointer-events-auto absolute select-text rounded-[2px] bg-white px-[2px] py-px text-[#1a1d24] transition-shadow hover:z-20 hover:shadow-[0_2px_10px_rgba(0,0,0,0.18)] ${
-                      block.kind === 'heading'
-                        ? 'font-semibold tracking-tight'
-                        : block.kind === 'caption'
-                          ? 'text-[#374151]'
-                          : 'font-normal'
-                    }`}
-                  >
-                    {translated}
-                  </div>
-                );
-              })}
-            </div>
+                  const bgColor =
+                    sampledBgByBlock.get(block.id)?.color ?? '#ffffff';
+                  const boxWidthPx = block.width * widthPx;
+                  const boxHeightPx = block.height * heightPx;
+                  const maxHeightPx = block.maxHeight * heightPx;
+                  const baseFontPx = block.fontRatio * heightPx;
+
+                  const typo = fitBlockTypography(
+                    translated,
+                    boxWidthPx,
+                    boxHeightPx,
+                    maxHeightPx,
+                    baseFontPx,
+                    block.kind,
+                    block.isBold,
+                  );
+
+                  const shouldJustify =
+                    block.kind === 'paragraph' && block.lineCount >= 2;
+
+                  return (
+                    <div
+                      key={block.id}
+                      title={block.text}
+                      style={{
+                        left: `${block.x * 100}%`,
+                        top: `${block.y * 100}%`,
+                        width: `${block.width * 100}%`,
+                        maxHeight: `${maxHeightPx}px`,
+                        fontSize: `${typo.fontSize}px`,
+                        lineHeight: typo.lineHeight,
+                        fontFamily: typo.fontFamily,
+                        backgroundColor: typo.clipped ? bgColor : 'transparent',
+                      }}
+                      className={`pointer-events-auto absolute overflow-hidden select-text text-[#16181d] transition-shadow hover:z-20 hover:max-h-none hover:overflow-visible hover:rounded-[2px] hover:px-0.5 hover:shadow-[0_2px_10px_rgba(0,0,0,0.16)] ${
+                        block.kind === 'heading' || block.isBold
+                          ? 'font-semibold tracking-tight'
+                          : block.kind === 'caption'
+                            ? 'text-[#2f3540]'
+                            : 'font-normal'
+                      } ${shouldJustify ? 'text-justify' : 'text-left'}`}
+                    >
+                      {translated}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
 
           {rendering && (

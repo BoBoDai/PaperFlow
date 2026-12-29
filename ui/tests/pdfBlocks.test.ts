@@ -77,4 +77,48 @@ describe('buildPdfTextBlocks', () => {
     assert.equal(blocks[0]?.kind, 'caption');
     assert.match(blocks[0]?.text ?? '', /^Table 1:/);
   });
+
+  it('skips LaTeX math-font lines and multi-column table rows, and clamps maxHeight against obstacles', () => {
+    const raw: RawPdfTextItem[] = [
+      // Body paragraph above a math equation.
+      item(0.08, 0.2, 0.47, 0.212, 'We minimize the objective below', 0.012),
+      item(0.08, 0.216, 0.45, 0.228, 'over all panoramic viewpoints.', 0.012),
+      // Math-font equation right below the paragraph (obstacle at y=0.242).
+      {
+        left: 0.14,
+        top: 0.242,
+        right: 0.42,
+        bottom: 0.258,
+        fontHeight: 0.012,
+        text: 'arg min E(x, y)',
+        fontName: 'CMMI10',
+      },
+      // 3-column table row sharing one baseline (must be skipped).
+      item(0.08, 0.32, 0.18, 0.332, 'Method', 0.011),
+      item(0.26, 0.32, 0.34, 0.332, 'mIoU', 0.011),
+      item(0.42, 0.32, 0.48, 0.332, 'FPS', 0.011),
+      // Bold heading detected via fontName.
+      {
+        left: 0.08,
+        top: 0.4,
+        right: 0.3,
+        bottom: 0.414,
+        fontHeight: 0.012,
+        text: 'Ablation Study',
+        fontName: 'CMBX10',
+      },
+    ];
+
+    const blocks = buildPdfTextBlocks(raw);
+    assert.equal(blocks.length, 2);
+
+    const para = blocks[0]!;
+    assert.equal(para.lineRects.length, 2);
+    // Paragraph maxBottom must stay strictly above the equation obstacle at y=0.242.
+    assert.ok(para.y + para.maxHeight <= 0.242);
+
+    const boldHeading = blocks[1]!;
+    assert.equal(boldHeading.kind, 'heading');
+    assert.equal(boldHeading.isBold, true);
+  });
 });
