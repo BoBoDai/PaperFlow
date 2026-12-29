@@ -111,6 +111,7 @@ describe('i18n dictionaries and negative guards', () => {
       en.translatedPagesBadge(12, 12),
       en.translatingPageNotice(4),
       en.pdfPageBadge(4),
+      en.translateEngineProviderOption('MiniMax'),
       formatHealthMessage('paperflow 0.1.0 就绪', 'en'),
     ];
 

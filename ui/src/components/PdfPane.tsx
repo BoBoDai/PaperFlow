@@ -478,27 +478,26 @@ export default function PdfPane({
           ))}
         </div>
 
-        <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-border">
-          {(
-            [
-              ['fast', t.translateEngineFast, t.translateEngineFastTitle],
-              ['llm', t.translateEngineLlm, t.translateEngineLlmTitle],
-            ] as const
-          ).map(([eng, label, title]) => (
-            <button
-              key={eng}
-              title={title}
-              className={`whitespace-nowrap px-2 py-1 text-xs transition-colors ${
-                translation.engine === eng
-                  ? 'bg-bg-hover font-medium text-accent'
-                  : 'text-fg-dim hover:bg-bg-hover hover:text-fg'
-              }`}
-              onClick={() => translation.setEngine(eng)}
-            >
-              {label}
-            </button>
+        <select
+          className="max-w-[148px] shrink-0 truncate rounded-md border border-border bg-bg px-2 py-1 text-xs text-fg outline-none hover:border-accent focus:border-accent"
+          value={translation.engineChoice}
+          onChange={(event) => translation.setEngineChoice(event.target.value)}
+          aria-label={t.translateEngineAria}
+          title={
+            translation.engine === 'fast'
+              ? t.translateEngineFastTitle
+              : t.translateEngineLlmTitle
+          }
+        >
+          <option value="fast">{t.translateEngineFast}</option>
+          {translation.providers.map((provider) => (
+            <option key={provider.id} value={`llm:${provider.id}`}>
+              {t.translateEngineProviderOption(
+                provider.name || t.unnamedProvider,
+              )}
+            </option>
           ))}
-        </div>
+        </select>
 
         {isTranslatingAny ? (
           <div className="flex shrink-0 items-center gap-1.5">

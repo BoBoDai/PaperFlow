@@ -9,8 +9,8 @@ use crate::AppState;
 use crate::settings::{LlmProbeInput, LlmSettingsInput, LlmSettingsView};
 use crate::tasks::TaskRegistry;
 use paperflow_adapters::{
-    ConnectionTestResult, LlmEndpointError, LlmErrorKind, LlmModelList, ProviderProfileInfo,
-    provider_catalog,
+    ConnectionTestResult, LlmConfig, LlmEndpointError, LlmErrorKind, LlmModelList,
+    OpenAiCompatibleClient, PageTranslationProvider, ProviderProfileInfo, provider_catalog,
 };
 use paperflow_core::{
     CitationGraph, FeedPage, LibraryFilter, LibraryPaper, OutputLanguage, PageTranslation,
@@ -401,16 +401,34 @@ pub fn get_cached_review(
         .map_err(to_ipc)
 }
 
+struct FixedConfigPageTranslator<'a> {
+    client: &'a OpenAiCompatibleClient,
+    config: LlmConfig,
+}
+
+impl PageTranslationProvider for FixedConfigPageTranslator<'_> {
+    async fn translate_blocks_stream(
+        &self,
+        blocks: &[paperflow_core::TranslateBlockInput],
+        language: OutputLanguage,
+        on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
+    ) -> paperflow_core::Result<(Vec<TranslatedBlock>, String)> {
+        self.client
+            .translate_blocks_stream_with_config(&self.config, blocks, language, on_block)
+            .await
+    }
+}
+
 fn page_translation_cache_model(
     state: &AppState,
     engine: PageTranslationEngine,
+    provider_id: Option<&str>,
 ) -> String {
     match engine {
         PageTranslationEngine::Fast => PageTranslation::FAST_MODEL.to_string(),
         PageTranslationEngine::Llm => state
             .settings
-            .shared()
-            .read()
+            .config_for_provider(provider_id)
             .map(|config| config.cache_model_key())
             .unwrap_or_default(),
     }
@@ -423,9 +441,10 @@ pub async fn get_cached_page_translations(
     paper_id: String,
     language: Option<OutputLanguage>,
     engine: Option<PageTranslationEngine>,
+    provider_id: Option<String>,
 ) -> IpcResult<Vec<PageTranslation>> {
     let engine = engine.unwrap_or_default();
-    let model = page_translation_cache_model(&state, engine);
+    let model = page_translation_cache_model(&state, engine, provider_id.as_deref());
     if model.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -446,9 +465,10 @@ pub async fn clear_cached_page_translations(
     paper_id: String,
     language: Option<OutputLanguage>,
     engine: Option<PageTranslationEngine>,
+    provider_id: Option<String>,
 ) -> IpcResult<()> {
     let engine = engine.unwrap_or_default();
-    let model = page_translation_cache_model(&state, engine);
+    let model = page_translation_cache_model(&state, engine, provider_id.as_deref());
     if model.trim().is_empty() {
         return Ok(());
     }
@@ -475,15 +495,43 @@ pub async fn translate_pdf_page(
     let fast = state.fast_translator.clone();
     let store = state.store.clone();
     let channel = on_block.clone();
+    let override_config = if request.engine == PageTranslationEngine::Llm {
+        request
+            .provider_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .and_then(|id| state.settings.config_for_provider(Some(id)))
+    } else {
+        None
+    };
+
     run_cancellable(&state.tasks, request_id, async move {
-        let translated = app
-            .translate_page_stream(fast.as_ref(), request, move |block| {
-                if let Err(error) = channel.send(block) {
-                    tracing::debug!(%error, "page translation block channel closed");
-                }
-            })
-            .await
-            .map_err(to_ipc)?;
+        let on_block_cb = move |block: TranslatedBlock| {
+            if let Err(error) = channel.send(block) {
+                tracing::debug!(%error, "page translation block channel closed");
+            }
+        };
+        let translated = match override_config {
+            Some(config) => {
+                let translator = FixedConfigPageTranslator {
+                    client: &app.llm,
+                    config,
+                };
+                paperflow_usecases::translate_page_stream_with(
+                    fast.as_ref(),
+                    &translator,
+                    request,
+                    on_block_cb,
+                )
+                .await
+                .map_err(to_ipc)?
+            }
+            None => app
+                .translate_page_stream(fast.as_ref(), request, on_block_cb)
+                .await
+                .map_err(to_ipc)?,
+        };
         if !translated.blocks.is_empty() && !translated.model.trim().is_empty() {
             let for_cache = translated.clone();
             let cache_result =

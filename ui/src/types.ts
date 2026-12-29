@@ -294,6 +294,7 @@ export interface TranslatePageRequest {
   blocks: TranslateBlockInput[];
   language?: OutputLanguage;
   engine?: PageTranslationEngine;
+  provider_id?: string | null;
 }
 
 /** 对应 `paperflow_core::PageTranslation` */

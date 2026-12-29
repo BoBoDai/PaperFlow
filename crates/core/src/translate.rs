@@ -61,6 +61,11 @@ pub struct TranslatePageRequest {
     pub language: OutputLanguage,
     #[serde(default)]
     pub engine: PageTranslationEngine,
+    /// Optional provider ID overriding the active LLM when `engine == Llm`
+    /// (e.g., use a fast HTTP API like MiniMax-Flash for PDF translation while
+    /// keeping a local CLI active for Q&A and Critical Review).
+    #[serde(default)]
+    pub provider_id: Option<String>,
 }
 
 /// Cached or freshly computed in-place translation for one PDF page.

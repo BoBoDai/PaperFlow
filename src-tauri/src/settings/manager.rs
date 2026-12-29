@@ -123,6 +123,33 @@ impl SettingsManager {
         view(&state.settings, &state.credentials)
     }
 
+    /// Resolve a runtime [`LlmConfig`] for `provider_id` (or the active provider
+    /// when `provider_id` is `None`/blank). Keys remain private inside Rust.
+    pub fn config_for_provider(&self, provider_id: Option<&str>) -> Option<LlmConfig> {
+        let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+        let id = provider_id.map(str::trim).filter(|v| !v.is_empty());
+        let target = match id {
+            Some(explicit) => state
+                .settings
+                .providers
+                .iter()
+                .find(|provider| provider.id == explicit)?,
+            None => state
+                .settings
+                .providers
+                .iter()
+                .find(|provider| provider.id == state.settings.active_id)
+                .or_else(|| state.settings.providers.first())?,
+        };
+        Some(LlmConfig {
+            api_key: state.credentials.get(&target.id).unwrap_or_default(),
+            base_url: target.base_url.clone(),
+            model: target.model.clone(),
+            provider: target.provider,
+            compat: target.compat.clone(),
+        })
+    }
+
     /// Whether academic sources bypass the system proxy.
     pub fn academic_direct(&self) -> bool {
         self.state

@@ -198,6 +198,8 @@ export interface Messages {
   translateEngineLlm: string;
   translateEngineFastTitle: string;
   translateEngineLlmTitle: string;
+  translateEngineAria: string;
+  translateEngineProviderOption: (name: string) => string;
 
   // AI Panel
   tabChat: string;
@@ -536,10 +538,12 @@ const zh: Messages = {
   retranslatePageBtn: '重译本页',
   clearPageTranslationsBtn: '清除译文缓存',
   pdfPageBadge: (page) => `第 ${page} 页`,
-  translateEngineFast: '极速',
+  translateEngineFast: '极速（免 Key）',
   translateEngineLlm: 'AI 精翻',
-  translateEngineFastTitle: '极速神经翻译引擎（免 Key，约 0.5–1.5 秒/页，自动缓存）',
-  translateEngineLlmTitle: '使用当前大模型逐段流式精翻（术语更准，速度取决于模型）',
+  translateEngineFastTitle: '批量极速神经翻译（每页 1-2 次请求防限流，自动多源兜底）',
+  translateEngineLlmTitle: '使用指定大模型逐段流式精翻（可单独选高速模型如 MiniMax）',
+  translateEngineAria: '选择 PDF 翻译引擎',
+  translateEngineProviderOption: (name) => `AI · ${name}`,
 
   tabChat: '问答',
   tabSummary: '分析',
@@ -941,12 +945,14 @@ const en: Messages = {
   retranslatePageBtn: 'Retranslate page',
   clearPageTranslationsBtn: 'Clear translation cache',
   pdfPageBadge: (page) => `Page ${page}`,
-  translateEngineFast: 'Fast',
+  translateEngineFast: 'Fast (Free)',
   translateEngineLlm: 'AI',
   translateEngineFastTitle:
-    'High-speed neural translation (~0.5-1.5s/page, zero API key, cached)',
+    'Batched neural translation (1-2 requests/page with automatic fallback)',
   translateEngineLlmTitle:
-    'Streaming translation via your active LLM provider (higher terminology precision)',
+    'Streaming translation via a chosen LLM provider (fast HTTP API recommended)',
+  translateEngineAria: 'Select PDF translation engine',
+  translateEngineProviderOption: (name) => `AI · ${name}`,
 
   tabChat: 'Q&A',
   tabSummary: 'Summary',

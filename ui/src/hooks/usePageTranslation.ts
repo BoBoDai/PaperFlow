@@ -1,38 +1,72 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   cancelRequest,
   clearCachedPageTranslations,
   getCachedPageTranslations,
+  getLlmSettings,
   isTauri,
   nextRequestId,
   translatePdfPage,
 } from '../api/ipc';
 import { ipcErrorMessage } from '../lib/ipcError';
 import { extractPageBlocks, type PdfTextBlock } from '../lib/pdfBlocks';
-import type { OutputLanguage, PageTranslationEngine } from '../types';
+import type {
+  LlmProviderView,
+  OutputLanguage,
+  PageTranslationEngine,
+} from '../types';
 
 export type PdfViewMode = 'original' | 'overlay' | 'bilingual';
 
-const ENGINE_STORAGE_KEY = 'paperflow.pdfTranslateEngine.v1';
+/**
+ * Serialized engine selection stored in localStorage:
+ * - `'fast'` -> built-in batched neural translator
+ * - `'llm'` -> active global LLM provider
+ * - `'llm:<providerId>'` -> explicit provider override (e.g. fast HTTP API)
+ */
+const ENGINE_STORAGE_KEY = 'paperflow.pdfTranslateEngineChoice.v1';
 
-function loadSavedEngine(): PageTranslationEngine {
+function loadSavedChoice(): string {
   try {
     const raw = window.localStorage.getItem(ENGINE_STORAGE_KEY);
-    if (raw === 'fast' || raw === 'llm') return raw;
+    if (raw === 'fast' || raw === 'llm' || raw?.startsWith('llm:')) return raw;
   } catch {
     // Ignore storage errors.
   }
   return 'fast';
 }
 
-function saveEngine(engine: PageTranslationEngine): void {
+function saveChoice(choice: string): void {
   try {
-    window.localStorage.setItem(ENGINE_STORAGE_KEY, engine);
+    window.localStorage.setItem(ENGINE_STORAGE_KEY, choice);
   } catch {
     // Ignore storage errors.
   }
+}
+
+function parseChoice(choice: string): {
+  engine: PageTranslationEngine;
+  providerId: string | null;
+} {
+  if (choice === 'fast') {
+    return { engine: 'fast', providerId: null };
+  }
+  if (choice.startsWith('llm:')) {
+    const id = choice.slice(4).trim();
+    return { engine: 'llm', providerId: id || null };
+  }
+  return { engine: 'llm', providerId: null };
+}
+
+function isCliProvider(provider: LlmProviderView | undefined): boolean {
+  if (!provider) return false;
+  return (
+    provider.provider === 'claude_cli' ||
+    provider.provider === 'codex_cli' ||
+    provider.provider === 'gemini_cli'
+  );
 }
 
 export function usePageTranslation(
@@ -43,8 +77,8 @@ export function usePageTranslation(
   language: OutputLanguage,
 ) {
   const [viewMode, setViewMode] = useState<PdfViewMode>('original');
-  const [engine, setEngineState] =
-    useState<PageTranslationEngine>(loadSavedEngine);
+  const [engineChoice, setEngineChoiceState] = useState<string>(loadSavedChoice);
+  const [providers, setProviders] = useState<LlmProviderView[]>([]);
   const [blocksByPage, setBlocksByPage] = useState<
     Record<number, PdfTextBlock[]>
   >({});
@@ -68,9 +102,50 @@ export function usePageTranslation(
   const translatingAllRef = useRef(false);
   translatingAllRef.current = translatingAll;
 
-  const setEngine = useCallback((next: PageTranslationEngine) => {
-    saveEngine(next);
-    setEngineState(next);
+  // Load configured LLM providers so users can pick a fast HTTP model (e.g.
+  // MiniMax-Flash) specifically for PDF translation without changing their main
+  // provider for Q&A and Critical Review.
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    void getLlmSettings()
+      .then((settings) => {
+        if (cancelled) return;
+        setProviders(settings.providers);
+        // If a saved provider override was deleted, fall back cleanly to fast.
+        setEngineChoiceState((current) => {
+          if (current.startsWith('llm:')) {
+            const id = current.slice(4);
+            if (!settings.providers.some((p) => p.id === id)) {
+              saveChoice('fast');
+              return 'fast';
+            }
+          }
+          return current;
+        });
+      })
+      .catch(() => {
+        // Optional provider list; fast engine still works without it.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const { engine, providerId } = useMemo(
+    () => parseChoice(engineChoice),
+    [engineChoice],
+  );
+
+  const selectedProvider = useMemo(
+    () =>
+      providerId ? providers.find((p) => p.id === providerId) : undefined,
+    [providers, providerId],
+  );
+
+  const setEngineChoice = useCallback((next: string) => {
+    saveChoice(next);
+    setEngineChoiceState(next);
   }, []);
 
   const abortAllActive = useCallback(() => {
@@ -104,6 +179,7 @@ export function usePageTranslation(
           paperId,
           language,
           engine,
+          providerId,
         );
         if (session !== sessionRef.current) return;
         const next: Record<number, Record<number, string>> = {};
@@ -133,7 +209,7 @@ export function usePageTranslation(
     return () => {
       abortAllActive();
     };
-  }, [paperId, language, engine, abortAllActive]);
+  }, [paperId, language, engine, providerId, abortAllActive]);
 
   // Clear extracted blocks only when switching to a different PDF document.
   useEffect(() => {
@@ -193,6 +269,7 @@ export function usePageTranslation(
             blocks: blocks.map((block) => ({ id: block.id, text: block.text })),
             language,
             engine,
+            provider_id: providerId,
           },
           (block) => {
             if (session !== sessionRef.current) return;
@@ -218,7 +295,6 @@ export function usePageTranslation(
       } catch (e: unknown) {
         if (session !== sessionRef.current) return;
         const msg = ipcErrorMessage(e);
-        // Ignore explicit cancellations triggered when scrolling away.
         if (!msg.includes('取消') && !msg.toLowerCase().includes('cancel')) {
           setError(msg);
         }
@@ -231,11 +307,10 @@ export function usePageTranslation(
         }
       }
     },
-    [doc, numPages, paperId, language, engine, ensureBlocks],
+    [doc, numPages, paperId, language, engine, providerId, ensureBlocks],
   );
 
-  // Auto-translate the currently visible page when viewing translated/bilingual
-  // modes. Avoids piling up unbounded concurrent LLM requests during rapid scroll.
+  // Auto-translate the currently visible page when viewing translated/bilingual modes.
   useEffect(() => {
     if (viewMode === 'original' || !doc || numPages === 0) return;
     const timer = window.setTimeout(() => {
@@ -245,21 +320,19 @@ export function usePageTranslation(
         if (completedRef.current.has(currentPage)) return;
         if (translatingAllRef.current) return;
 
-        // In LLM mode, cancel stale offscreen single-page requests instead of
-        // spawning multiple slow CLI/LLM processes simultaneously.
-        if (engine === 'llm') {
-          for (const [otherPage, otherTask] of inFlightTasksRef.current) {
-            if (otherPage !== currentPage) {
-              void cancelRequest(otherTask);
-              inFlightTasksRef.current.delete(otherPage);
-            }
+        // Cancel stale offscreen scroll-triggered pages so rapid scrolling never
+        // triggers burst 429s or competing local CLI processes.
+        for (const [otherPage, otherTask] of inFlightTasksRef.current) {
+          if (otherPage !== currentPage) {
+            void cancelRequest(otherTask);
+            inFlightTasksRef.current.delete(otherPage);
           }
-          setTranslatingPages(new Set(inFlightTasksRef.current.keys()));
         }
+        setTranslatingPages(new Set(inFlightTasksRef.current.keys()));
 
         await translatePage(currentPage, false);
       })();
-    }, 220);
+    }, 260);
     return () => window.clearTimeout(timer);
   }, [
     viewMode,
@@ -267,13 +340,13 @@ export function usePageTranslation(
     numPages,
     currentPage,
     engine,
+    providerId,
     completedPages,
     ensureBlocks,
     translatePage,
   ]);
 
-  // Ensure layout blocks are extracted for nearby cached pages so cached
-  // SQLite translations render immediately as you scroll.
+  // Extract blocks for nearby cached pages so SQLite translations paint instantly.
   useEffect(() => {
     if (viewMode === 'original' || !doc || numPages === 0) return;
     const start = Math.max(1, currentPage - 1);
@@ -303,9 +376,11 @@ export function usePageTranslation(
       if (!completedRef.current.has(p)) queue.push(p);
     }
 
-    // Fast engine handles 3 pages concurrently cleanly; LLM runs 1 page at a time
-    // to prevent spawning competing local CLI processes or triggering API 429s.
-    const concurrency = engine === 'fast' ? 3 : 1;
+    // Fast batched engine runs 1 page at a time (each page is 1-2 batched requests
+    // with 250ms pacing to avoid 429s); fast HTTP API providers run 3 pages
+    // concurrently; local CLIs stay sequential (1 page at a time).
+    const concurrency =
+      engine === 'llm' && !isCliProvider(selectedProvider) ? 3 : 1;
     let cursor = 0;
     const worker = async () => {
       while (session === sessionRef.current) {
@@ -328,7 +403,16 @@ export function usePageTranslation(
         setTranslatingAll(false);
       }
     }
-  }, [doc, numPages, currentPage, translatingAll, viewMode, engine, translatePage]);
+  }, [
+    doc,
+    numPages,
+    currentPage,
+    translatingAll,
+    viewMode,
+    engine,
+    selectedProvider,
+    translatePage,
+  ]);
 
   const clearCache = useCallback(async () => {
     abortAllActive();
@@ -338,18 +422,20 @@ export function usePageTranslation(
     setError(null);
     if (isTauri() && paperId) {
       try {
-        await clearCachedPageTranslations(paperId, language, engine);
+        await clearCachedPageTranslations(paperId, language, engine, providerId);
       } catch (e: unknown) {
         setError(ipcErrorMessage(e));
       }
     }
-  }, [abortAllActive, paperId, language, engine]);
+  }, [abortAllActive, paperId, language, engine, providerId]);
 
   return {
     viewMode,
     setViewMode,
     engine,
-    setEngine,
+    engineChoice,
+    setEngineChoice,
+    providers,
     blocksByPage,
     translationsByPage,
     translatingPages,

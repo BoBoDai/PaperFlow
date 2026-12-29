@@ -66,85 +66,101 @@ where
         &self,
         fast: &FT,
         request: TranslatePageRequest,
-        mut on_block: F,
+        on_block: F,
     ) -> Result<PageTranslation>
     where
         F: FnMut(TranslatedBlock) + Send,
         FT: FastBlockTranslator,
     {
-        if request.paper_id.trim().is_empty() {
-            return Err(Error::InvalidInput("paper_id cannot be empty".into()));
-        }
-        if request.page == 0 {
-            return Err(Error::InvalidInput("page must be >= 1".into()));
-        }
+        translate_page_stream_with(fast, &self.llm, request, on_block).await
+    }
+}
 
-        let prompt_version =
-            PageTranslation::prompt_version_for(request.language, request.engine).to_string();
+/// Transport-agnostic page translation pipeline accepting an explicit LLM
+/// implementation (allowing per-request provider overrides without mutating
+/// the active global provider).
+pub async fn translate_page_stream_with<F, FT, LP>(
+    fast: &FT,
+    llm: &LP,
+    request: TranslatePageRequest,
+    mut on_block: F,
+) -> Result<PageTranslation>
+where
+    F: FnMut(TranslatedBlock) + Send,
+    FT: FastBlockTranslator,
+    LP: PageTranslationProvider,
+{
+    if request.paper_id.trim().is_empty() {
+        return Err(Error::InvalidInput("paper_id cannot be empty".into()));
+    }
+    if request.page == 0 {
+        return Err(Error::InvalidInput("page must be >= 1".into()));
+    }
 
-        let cleaned: Vec<TranslateBlockInput> = request
-            .blocks
-            .into_iter()
-            .filter_map(|block| {
-                let text = block.text.trim();
-                if text.is_empty() {
-                    return None;
-                }
-                let (bounded, _) = truncate_context(text, PAGE_TRANSLATE_BLOCK_MAX_CHARS, false);
-                Some(TranslateBlockInput {
-                    id: block.id,
-                    text: bounded,
-                })
+    let prompt_version =
+        PageTranslation::prompt_version_for(request.language, request.engine).to_string();
+
+    let cleaned: Vec<TranslateBlockInput> = request
+        .blocks
+        .into_iter()
+        .filter_map(|block| {
+            let text = block.text.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let (bounded, _) = truncate_context(text, PAGE_TRANSLATE_BLOCK_MAX_CHARS, false);
+            Some(TranslateBlockInput {
+                id: block.id,
+                text: bounded,
             })
-            .collect();
+        })
+        .collect();
 
-        if cleaned.is_empty() {
-            return Ok(PageTranslation {
+    if cleaned.is_empty() {
+        return Ok(PageTranslation {
+            paper_id: request.paper_id,
+            page: request.page,
+            blocks: Vec::new(),
+            model: String::new(),
+            prompt_version,
+        });
+    }
+
+    match request.engine {
+        PageTranslationEngine::Fast => {
+            let (blocks, model) = fast
+                .translate_blocks_stream(&cleaned, request.language, &mut on_block)
+                .await?;
+            Ok(PageTranslation {
                 paper_id: request.paper_id,
                 page: request.page,
-                blocks: Vec::new(),
-                model: String::new(),
+                blocks,
+                model,
                 prompt_version,
-            });
+            })
         }
+        PageTranslationEngine::Llm => {
+            let batches = chunk_blocks(&cleaned, PAGE_TRANSLATE_BATCH_CHARS);
+            let mut merged = Vec::with_capacity(cleaned.len());
+            let mut model = String::new();
 
-        match request.engine {
-            PageTranslationEngine::Fast => {
-                let (blocks, model) = fast
-                    .translate_blocks_stream(&cleaned, request.language, &mut on_block)
+            for batch in batches {
+                let (translated, batch_model) = llm
+                    .translate_blocks_stream(&batch, request.language, &mut on_block)
                     .await?;
-                Ok(PageTranslation {
-                    paper_id: request.paper_id,
-                    page: request.page,
-                    blocks,
-                    model,
-                    prompt_version,
-                })
-            }
-            PageTranslationEngine::Llm => {
-                let batches = chunk_blocks(&cleaned, PAGE_TRANSLATE_BATCH_CHARS);
-                let mut merged = Vec::with_capacity(cleaned.len());
-                let mut model = String::new();
-
-                for batch in batches {
-                    let (translated, batch_model) = self
-                        .llm
-                        .translate_blocks_stream(&batch, request.language, &mut on_block)
-                        .await?;
-                    if model.is_empty() {
-                        model = batch_model;
-                    }
-                    merged.extend(translated);
+                if model.is_empty() {
+                    model = batch_model;
                 }
-
-                Ok(PageTranslation {
-                    paper_id: request.paper_id,
-                    page: request.page,
-                    blocks: merged,
-                    model,
-                    prompt_version,
-                })
+                merged.extend(translated);
             }
+
+            Ok(PageTranslation {
+                paper_id: request.paper_id,
+                page: request.page,
+                blocks: merged,
+                model,
+                prompt_version,
+            })
         }
     }
 }
@@ -257,6 +273,7 @@ mod page_tests {
                     blocks: vec![],
                     language: OutputLanguage::Zh,
                     engine: PageTranslationEngine::Fast,
+                    provider_id: None,
                 },
                 |_| {},
             )
@@ -277,6 +294,7 @@ mod page_tests {
                     }],
                     language: OutputLanguage::Zh,
                     engine: PageTranslationEngine::Fast,
+                    provider_id: None,
                 },
                 |_| {},
             )
@@ -306,6 +324,7 @@ mod page_tests {
                     ],
                     language: OutputLanguage::Zh,
                     engine: PageTranslationEngine::Fast,
+                    provider_id: None,
                 },
                 |b| streamed.push(b.id),
             )
@@ -337,6 +356,7 @@ mod page_tests {
                     ],
                     language: OutputLanguage::En,
                     engine: PageTranslationEngine::Llm,
+                    provider_id: None,
                 },
                 |_| {},
             )

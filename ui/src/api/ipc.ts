@@ -287,11 +287,13 @@ export async function getCachedPageTranslations(
   paperId: string,
   language: OutputLanguage = 'zh',
   engine: PageTranslationEngine = 'fast',
+  providerId: string | null = null,
 ): Promise<PageTranslation[]> {
   return invoke<PageTranslation[]>('get_cached_page_translations', {
     paperId,
     language,
     engine,
+    providerId,
   });
 }
 
@@ -299,11 +301,13 @@ export async function clearCachedPageTranslations(
   paperId: string,
   language: OutputLanguage = 'zh',
   engine: PageTranslationEngine = 'fast',
+  providerId: string | null = null,
 ): Promise<void> {
   return invoke<void>('clear_cached_page_translations', {
     paperId,
     language,
     engine,
+    providerId,
   });
 }
 

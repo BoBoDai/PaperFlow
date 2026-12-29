@@ -574,14 +574,16 @@ impl ReviewProvider for OpenAiCompatibleClient {
     }
 }
 
-impl PageTranslationProvider for OpenAiCompatibleClient {
-    async fn translate_blocks_stream(
+impl OpenAiCompatibleClient {
+    /// Stream translated PDF page blocks using an explicit [`LlmConfig`]
+    /// override (instead of the currently active provider).
+    pub async fn translate_blocks_stream_with_config(
         &self,
+        config: &LlmConfig,
         blocks: &[TranslateBlockInput],
         language: OutputLanguage,
         on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
     ) -> Result<(Vec<TranslatedBlock>, String)> {
-        let config = self.current_config()?;
         let model = config.cache_model_key();
         let expected_ids: Vec<usize> = blocks.iter().map(|block| block.id).collect();
         tracing::info!(
@@ -600,7 +602,7 @@ impl PageTranslationProvider for OpenAiCompatibleClient {
                 });
             };
             self.stream_chat(
-                &config,
+                config,
                 translate_blocks_messages(blocks, language),
                 8192,
                 Duration::from_secs(180),
@@ -621,6 +623,19 @@ impl PageTranslationProvider for OpenAiCompatibleClient {
             }
         }
         Ok((translated, model))
+    }
+}
+
+impl PageTranslationProvider for OpenAiCompatibleClient {
+    async fn translate_blocks_stream(
+        &self,
+        blocks: &[TranslateBlockInput],
+        language: OutputLanguage,
+        on_block: &mut (dyn FnMut(TranslatedBlock) + Send),
+    ) -> Result<(Vec<TranslatedBlock>, String)> {
+        let config = self.current_config()?;
+        self.translate_blocks_stream_with_config(&config, blocks, language, on_block)
+            .await
     }
 }
 

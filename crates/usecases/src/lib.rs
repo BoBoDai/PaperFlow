@@ -16,6 +16,7 @@ mod trending;
 mod tests;
 
 pub use citations::{CITATIONS_DEFAULT_LIMIT, CITATIONS_MAX_LIMIT, fetch_paper_citations};
+pub use translate::translate_page_stream_with;
 pub use trending::{TRENDING_DEFAULT_LIMIT, TRENDING_MAX_LIMIT, fetch_trending_papers};
 
 use paperflow_adapters::{LlmProvider, PaperSearch};
