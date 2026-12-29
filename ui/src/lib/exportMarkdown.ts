@@ -2,12 +2,31 @@ import type { Messages } from './i18n';
 import { formatBibtex, paperPrimaryUrl } from './papers.ts';
 import type { Paper, PaperNote, ReviewResult, Summary } from '../types';
 
+export interface MarkdownExportSections {
+  frontmatter: boolean;
+  abstract: boolean;
+  summary: boolean;
+  review: boolean;
+  notes: boolean;
+  bibtex: boolean;
+}
+
+export const DEFAULT_EXPORT_SECTIONS: MarkdownExportSections = {
+  frontmatter: true,
+  abstract: true,
+  summary: true,
+  review: true,
+  notes: true,
+  bibtex: true,
+};
+
 export interface ReadingNoteExportInput {
   paper: Paper;
   summary: Summary | null;
   review: ReviewResult | null;
   notes: PaperNote[];
   t: Messages;
+  sections?: Partial<MarkdownExportSections>;
 }
 
 /** Escape a scalar string for safe single-line YAML frontmatter output. */
@@ -34,7 +53,12 @@ export function formatReadingNoteMarkdown({
   review,
   notes,
   t,
+  sections: sectionOverrides,
 }: ReadingNoteExportInput): string {
+  const include: MarkdownExportSections = {
+    ...DEFAULT_EXPORT_SECTIONS,
+    ...sectionOverrides,
+  };
   const primaryUrl = paperPrimaryUrl(paper);
   const frontmatter: string[] = [
     '---',
@@ -64,7 +88,11 @@ export function formatReadingNoteMarkdown({
   }
   frontmatter.push('---');
 
-  const sections: string[] = [frontmatter.join('\n'), `# ${paper.title}`];
+  const sections: string[] = [];
+  if (include.frontmatter) {
+    sections.push(frontmatter.join('\n'));
+  }
+  sections.push(`# ${paper.title}`);
 
   const metaParts: string[] = [];
   if (paper.authors.length > 0) metaParts.push(paper.authors.join(', '));
@@ -74,11 +102,11 @@ export function formatReadingNoteMarkdown({
     sections.push(metaParts.join(' · '));
   }
 
-  if (paper.abstract_text.trim()) {
+  if (include.abstract && paper.abstract_text.trim()) {
     sections.push(`## ${t.abstractHeading}\n\n${paper.abstract_text.trim()}`);
   }
 
-  if (summary) {
+  if (include.summary && summary) {
     const summaryLines: string[] = [
       `## ${t.mdSummaryHeading}`,
       '',
@@ -101,7 +129,7 @@ export function formatReadingNoteMarkdown({
     sections.push(summaryLines.join('\n'));
   }
 
-  if (review) {
+  if (include.review && review) {
     const scopeLabel =
       review.context === 'full_text'
         ? t.reviewScopeFull
@@ -159,7 +187,7 @@ export function formatReadingNoteMarkdown({
     sections.push(reviewLines.join('\n'));
   }
 
-  if (notes.length > 0) {
+  if (include.notes && notes.length > 0) {
     const noteBlocks: string[] = [`## ${t.mdNotesHeading}`];
     // Order chronologically so exported reading notes follow reading progression.
     const ordered = [...notes].reverse();
@@ -188,7 +216,11 @@ export function formatReadingNoteMarkdown({
     sections.push(noteBlocks.join('\n\n'));
   }
 
-  sections.push(`## ${t.mdBibtexHeading}\n\n\`\`\`bibtex\n${formatBibtex(paper)}\n\`\`\``);
+  if (include.bibtex) {
+    sections.push(
+      `## ${t.mdBibtexHeading}\n\n\`\`\`bibtex\n${formatBibtex(paper)}\n\`\`\``,
+    );
+  }
 
   return `${sections.join('\n\n')}\n`;
 }

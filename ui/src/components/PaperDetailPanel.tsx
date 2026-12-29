@@ -1,18 +1,14 @@
 import { useEffect, useState } from 'react';
 
-import { getCachedReview, isTauri, listPaperNotes } from '../api/ipc';
+import { isTauri, listPaperNotes } from '../api/ipc';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../hooks/useI18n';
 import type { PaperFlags } from '../hooks/useLibrary';
-import {
-  downloadTextFile,
-  formatReadingNoteMarkdown,
-  suggestedMarkdownFilename,
-} from '../lib/exportMarkdown';
 import { formatBibtex, paperPrimaryUrl } from '../lib/papers';
-import type { Paper, PaperNote, ReviewResult, Summary } from '../types';
+import type { Paper, PaperNote, Summary } from '../types';
 import type { AiPanelTab } from './AiPanel';
 import CitationsSection from './CitationsSection';
+import MarkdownExportModal from './MarkdownExportModal';
 import MarkdownText from './MarkdownText';
 import SummaryBody from './SummaryBody';
 
@@ -53,19 +49,19 @@ export default function PaperDetailPanel({
   onRetrySummary,
   onOpenSettings,
 }: PaperDetailPanelProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const {
     copiedKey: copiedAction,
     errorKey: copyErrorKey,
     copy,
     resetFeedback,
-  } = useCopyFeedback<'link' | 'bibtex' | 'markdown'>();
-  const [savedFileFeedback, setSavedFileFeedback] = useState(false);
+  } = useCopyFeedback<'link' | 'bibtex'>();
+  const [exportPreviewOpen, setExportPreviewOpen] = useState(false);
   const [notes, setNotes] = useState<PaperNote[]>([]);
 
   useEffect(() => {
     resetFeedback();
-    setSavedFileFeedback(false);
+    setExportPreviewOpen(false);
     if (!paper || !isTauri()) {
       setNotes([]);
       return;
@@ -103,43 +99,6 @@ export default function PaperDetailPanel({
   if (flags?.last_page && flags.last_page > 1) {
     metaParts.push(t.lastReadPage(flags.last_page));
   }
-
-  const buildMarkdownExport = async () => {
-    let latestNotes = notes;
-    let review: ReviewResult | null = null;
-    if (isTauri()) {
-      try {
-        [latestNotes, review] = await Promise.all([
-          listPaperNotes(paper.id),
-          getCachedReview(paper.id, 'full_text', locale).then(
-            (full) => full ?? getCachedReview(paper.id, 'abstract', locale),
-          ),
-        ]);
-      } catch {
-        // Notes and cached review are optional when exporting reading notes.
-      }
-    }
-    return formatReadingNoteMarkdown({
-      paper,
-      summary,
-      review,
-      notes: latestNotes,
-      t,
-    });
-  };
-
-  const exportMarkdownCopy = async () => {
-    const markdown = await buildMarkdownExport();
-    await copy('markdown', markdown);
-  };
-
-  const exportMarkdownFile = async () => {
-    const markdown = await buildMarkdownExport();
-    if (downloadTextFile(suggestedMarkdownFilename(paper), markdown)) {
-      setSavedFileFeedback(true);
-      window.setTimeout(() => setSavedFileFeedback(false), 1800);
-    }
-  };
 
   return (
     <section className="overflow-y-auto px-6 py-5 max-[960px]:p-4">
@@ -212,15 +171,9 @@ export default function PaperDetailPanel({
         </button>
         <button
           className="rounded-lg border border-border px-3 py-2 text-xs text-fg-dim hover:border-accent hover:text-accent"
-          onClick={() => void exportMarkdownCopy()}
+          onClick={() => setExportPreviewOpen(true)}
         >
-          {copiedAction === 'markdown' ? t.copiedMarkdown : t.exportMarkdown}
-        </button>
-        <button
-          className="rounded-lg border border-border px-3 py-2 text-xs text-fg-dim hover:border-accent hover:text-accent"
-          onClick={() => void exportMarkdownFile()}
-        >
-          {savedFileFeedback ? t.savedMarkdownFile : t.saveMarkdownFile}
+          {t.exportMarkdown}
         </button>
         {onRemoveFromLibrary && (
           <button
@@ -354,6 +307,14 @@ export default function PaperDetailPanel({
           onOpenRelatedPaper={onSelectRelatedPaper}
         />
       )}
+
+      <MarkdownExportModal
+        open={exportPreviewOpen}
+        paper={paper}
+        summary={summary}
+        initialNotes={notes}
+        onClose={() => setExportPreviewOpen(false)}
+      />
     </section>
   );
 }

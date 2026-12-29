@@ -96,6 +96,7 @@ describe('i18n dictionaries and negative guards', () => {
       en.themeModeLabel('paper'),
       en.switchThemeTooltip(en.themeModeLabel('paper')),
       en.lastReadPage(7),
+      en.mdPreviewStats(1280, 42),
       en.mdPageLabel(4),
       en.notesCount(1),
       en.notesCount(3),

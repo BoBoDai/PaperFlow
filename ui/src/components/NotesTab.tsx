@@ -3,19 +3,13 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   addPaperNote,
   deletePaperNote,
-  getCachedReview,
   isTauri,
   listPaperNotes,
 } from '../api/ipc';
-import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../hooks/useI18n';
-import {
-  downloadTextFile,
-  formatReadingNoteMarkdown,
-  suggestedMarkdownFilename,
-} from '../lib/exportMarkdown';
 import { ipcErrorMessage } from '../lib/ipcError';
 import type { Paper, PaperNote, Summary } from '../types';
+import MarkdownExportModal from './MarkdownExportModal';
 
 interface NotesTabProps {
   paper: Paper;
@@ -40,14 +34,13 @@ export default function NotesTab({
   onClearDraftQuote,
   onJumpToPage,
 }: NotesTabProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const [notes, setNotes] = useState<PaperNote[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noteText, setNoteText] = useState('');
-  const [savedFileFeedback, setSavedFileFeedback] = useState(false);
-  const { copiedKey, errorKey: copyErrorKey, copy } = useCopyFeedback<'export'>();
+  const [exportPreviewOpen, setExportPreviewOpen] = useState(false);
 
   const loadNotes = useCallback(async () => {
     if (!isTauri()) return;
@@ -106,39 +99,6 @@ export default function NotesTab({
     }
   };
 
-  const buildMarkdownExport = async () => {
-    let review = null;
-    if (isTauri()) {
-      try {
-        review =
-          (await getCachedReview(paper.id, 'full_text', locale)) ??
-          (await getCachedReview(paper.id, 'abstract', locale));
-      } catch {
-        // Cached review is optional when exporting reading notes.
-      }
-    }
-    return formatReadingNoteMarkdown({
-      paper,
-      summary,
-      review,
-      notes,
-      t,
-    });
-  };
-
-  const handleExportMarkdown = async () => {
-    const markdown = await buildMarkdownExport();
-    await copy('export', markdown);
-  };
-
-  const handleSaveMarkdownFile = async () => {
-    const markdown = await buildMarkdownExport();
-    if (downloadTextFile(suggestedMarkdownFilename(paper), markdown)) {
-      setSavedFileFeedback(true);
-      window.setTimeout(() => setSavedFileFeedback(false), 1800);
-    }
-  };
-
   if (!active) return null;
 
   const canSave = Boolean(draftQuote.trim() || noteText.trim());
@@ -147,26 +107,13 @@ export default function NotesTab({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
         <span className="text-xs text-fg-dim">{t.notesCount(notes.length)}</span>
-        <div className="flex items-center gap-1.5">
-          <button
-            className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
-            onClick={() => void handleExportMarkdown()}
-          >
-            {copiedKey === 'export' ? t.copiedMarkdown : t.notesExportBtn}
-          </button>
-          <button
-            className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
-            onClick={() => void handleSaveMarkdownFile()}
-          >
-            {savedFileFeedback ? t.savedMarkdownFile : t.saveMarkdownFile}
-          </button>
-        </div>
+        <button
+          className="rounded-md border border-border px-2.5 py-1 text-xs text-fg-dim hover:border-accent hover:text-accent"
+          onClick={() => setExportPreviewOpen(true)}
+        >
+          {t.notesExportBtn}
+        </button>
       </div>
-      {copyErrorKey && (
-        <div className="border-b border-border bg-bg px-4 py-1.5 text-xs text-danger">
-          {t.copyFailed}
-        </div>
-      )}
 
       <div className="border-b border-border px-3.5 py-3">
         {draftQuote.trim() && (
@@ -269,6 +216,14 @@ export default function NotesTab({
           ))}
         </div>
       </div>
+
+      <MarkdownExportModal
+        open={exportPreviewOpen}
+        paper={paper}
+        summary={summary}
+        initialNotes={notes}
+        onClose={() => setExportPreviewOpen(false)}
+      />
     </div>
   );
 }

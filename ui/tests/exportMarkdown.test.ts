@@ -147,4 +147,30 @@ describe('exportMarkdown', () => {
       'paper-note.md',
     );
   });
+
+  it('respects section toggles when customizing Markdown export preview', () => {
+    const md = formatReadingNoteMarkdown({
+      paper: samplePaper,
+      summary: sampleSummary,
+      review: sampleReview,
+      notes: sampleNotes,
+      t: messages.en,
+      sections: {
+        frontmatter: false,
+        abstract: false,
+        summary: true,
+        review: false,
+        notes: true,
+        bibtex: false,
+      },
+    });
+
+    assert.equal(md.startsWith('---'), false);
+    assert.ok(md.startsWith('# Flow Matching'));
+    assert.equal(md.includes('## Abstract'), false);
+    assert.ok(md.includes('## Summary'));
+    assert.equal(md.includes('## Critical Review'), false);
+    assert.ok(md.includes('## Excerpts & Notes'));
+    assert.equal(md.includes('## BibTeX'), false);
+  });
 });

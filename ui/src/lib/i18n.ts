@@ -147,6 +147,14 @@ export interface Messages {
   exportMarkdown: string;
   saveMarkdownFile: string;
   savedMarkdownFile: string;
+  mdPreviewTitle: string;
+  mdPreviewRenderedTab: string;
+  mdPreviewSourceTab: string;
+  mdPreviewFrontmatter: string;
+  mdPreviewFilenameLabel: string;
+  mdPreviewStats: (chars: number, lines: number) => string;
+  mdPreviewCopyBtn: string;
+  mdPreviewDownloadBtn: string;
   copyFailed: string;
   removeFromLibrary: string;
   notesSectionHeading: string;
@@ -499,9 +507,17 @@ const zh: Messages = {
   copiedBibtex: '已复制 BibTeX',
   copyBibtex: '复制 BibTeX',
   copiedMarkdown: '已复制 MD',
-  exportMarkdown: '复制 MD',
+  exportMarkdown: '导出 MD',
   saveMarkdownFile: '下载 .md',
   savedMarkdownFile: '已导出 .md',
+  mdPreviewTitle: '导出 Markdown 预览',
+  mdPreviewRenderedTab: '渲染预览',
+  mdPreviewSourceTab: 'Markdown 源码',
+  mdPreviewFrontmatter: 'Frontmatter',
+  mdPreviewFilenameLabel: '文件名',
+  mdPreviewStats: (chars, lines) => `${lines} 行 · ${chars} 字符`,
+  mdPreviewCopyBtn: '复制 Markdown',
+  mdPreviewDownloadBtn: '下载 .md 文件',
   copyFailed: '复制失败，请手动选中复制',
   removeFromLibrary: '从论文库移除',
   notesSectionHeading: '摘录与笔记',
@@ -920,9 +936,17 @@ const en: Messages = {
   copiedBibtex: 'BibTeX copied',
   copyBibtex: 'Copy BibTeX',
   copiedMarkdown: 'MD copied',
-  exportMarkdown: 'Copy MD',
+  exportMarkdown: 'Export MD',
   saveMarkdownFile: 'Save .md',
   savedMarkdownFile: 'Saved .md',
+  mdPreviewTitle: 'Markdown Export Preview',
+  mdPreviewRenderedTab: 'Preview',
+  mdPreviewSourceTab: 'Source',
+  mdPreviewFrontmatter: 'Frontmatter',
+  mdPreviewFilenameLabel: 'Filename',
+  mdPreviewStats: (chars, lines) => `${lines} lines · ${chars} chars`,
+  mdPreviewCopyBtn: 'Copy Markdown',
+  mdPreviewDownloadBtn: 'Download .md',
   copyFailed: 'Copy failed — select text manually',
   removeFromLibrary: 'Remove from library',
   notesSectionHeading: 'Excerpts & Notes',
