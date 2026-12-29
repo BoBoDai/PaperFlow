@@ -2,171 +2,107 @@
 
 [English](README.en.md) | 简体中文
 
-学术论文检索与分析桌面应用：arXiv / OpenAlex 检索、兴趣信息流、中文查询转英文关键词、LLM 摘要、内置 PDF 阅读器与 AI 问答。
+[![CI](https://github.com/BoBoDai/PaperFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/BoBoDai/PaperFlow/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/BoBoDai/PaperFlow?include_prereleases)](https://github.com/BoBoDai/PaperFlow/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Tauri v2 + Rust](https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React-orange)
 
-![PaperFlow 推荐信息流](docs/screenshots/feed.png)
+**克制高效的科研精读器与实时热点跟踪工具** —— 基于 **Tauri v2 + Rust + React 19** 构建，安装包仅约 **9.8 MB**，无需配置 Python、Docker 或任何后台服务，下载即用。
 
-## 功能
+![PaperFlow 界面预览](docs/screenshots/feed.png)
 
-- **检索**：自然语言搜索 arXiv / OpenAlex；中文查询由 LLM 转英文关键词，结果上方显示实际使用的查询
-- **兴趣信息流**：按兴趣浏览最新论文，支持「全部兴趣」合并频道与单个兴趣
-- **LLM 分析**：流式生成中文摘要（一句话 / 详细分析 / 要点）
-- **PDF 阅读器**：Rust 下载并缓存 PDF，支持翻页、页码跳转、缩放
-- **AI 阅读助手**：选区解释、当前页 / 全文问答，流式输出；AI 面板可左右拖动调整宽度
-- **选中翻译**：选中 PDF 文本一键翻译成中文，译文独立卡片、可复制、会话内缓存
-- **圆桌评审**：三个人格（严谨性 / 可复现性 / 洞察力）独立评审并聚合结论，支持群聊追问与终局表态
-- **多服务商 LLM**：任意 OpenAI 兼容端点，多套配置一键切换，API Key 只写不读
-- **学术源直连**：代理出口被限流时，可让 arXiv / OpenAlex 绕过系统代理
+## 为什么做 PaperFlow？
 
-## 下载安装（macOS）
+日常看论文经常在 5 个工具间反复横跳：刷 arXiv / HF 榜单、找引用脉络、把 PDF 丢进翻译软件、再复制到 AI 对话框提问、最后手工整理成 Obsidian 笔记。PaperFlow 把这条链路收拢到一个轻量原生桌面端里，坚持**克制、无膨胀、本地优先**。
 
-从 [Releases](https://github.com/BoBoDai/PaperFlow/releases) 下载最新 `.dmg`，拖入「应用程序」。
+## 核心特性
 
-当前构建为 ad-hoc 签名、未公证，首次打开需要：
+### 1. 原版排版 PDF 沉浸翻译（开箱即用）
+- **三种阅读视图**：**原文 / 原版译文 / 双语对照** 一键切换，连续滚动无断页感。
+- **内置排版引擎**：自动识别双栏（IEEE / CVPR 窄栏距）、保护表格、数学公式与彩色图表；提取原文衬线 / 无衬线 / 斜体样式，结合真实行距与 DOM 二次校验实现**自适应字号缩放**，防截断、防重叠。
+- **双引擎可选**：
+  - **极速（免 Key）**：内置批量神经翻译与多源回退，不配置 API Key 也能直接看全文译文；
+  - **AI 精翻**：可在阅读器工具栏单独指定高速模型（如 MiniMax / DeepSeek）逐段流式精翻，同时不影响主对话模型。
+- 译文自动按 `(paper_id, model, language)` 存入本地 SQLite，再次打开秒出。
 
-- 右键 `PaperFlow.app` → 「打开」，或
-- `xattr -dr com.apple.quarantine /Applications/PaperFlow.app`
+### 2. 实时热点与精准检索
+- **日 / 周 / 月最佳论文热榜**：聚合 **Hugging Face Daily Papers**（含镜像容灾）与 **OpenAlex 高引论文**，直观展示点赞、GitHub Stars 与被引数。
+- **兴趣信息流**：支持关键词、`cat:cs.CV` 分类与 `author:作者名` 订阅，arXiv → OpenAlex 自动回退并按归一化标题跨源去重。
+- **中英文自然语言检索**：输入中文自动经 LLM 转英文学术关键词检索，并明确展示实际发送的检索词。
+- **OpenAlex 引用脉络**：按需拉取参考文献与施引文献，支持层层下钻与一键返回上一篇。
 
-首次启动后打开「设置」，配置任意 OpenAI 兼容服务商（DeepSeek / OpenAI / MiniMax / 自定义）即可使用 LLM 功能。
+### 3. 深度精读、审稿与知识沉淀
+- **内置 + 本地 PDF 阅读器**：支持目录大纲、`Cmd/Ctrl+F` 全文查找、缩放适宽、自动记忆上次阅读页码；也支持直接拖入或打开本地 PDF。
+- **流式摘要与 PDF 问答**：Markdown 渲染（含代码块、列表与行内公式），支持选区解释、当前页问答与全文问答（带字符预算控制，永不爆上下文）。
+- **三视角批判性审稿（Critical Review）**：从 **严谨性 / 可复现性 / 洞察力** 三个维度并行挑刺，标出「最脆弱主张」，可一键带入全文问答核实原文证据。
+- **划词摘录笔记 & Markdown 导出预览**：选中原文保存带页码的摘录与批注；本地 SQLite 论文库支持中文与笔记内容检索；点击「导出 MD」弹出**预览窗口**（渲染预览 / 源码切换、按需勾选模块、自定义文件名），一键复制或下载 Obsidian / Notion 就绪的 `.md` 文件。
 
-## 架构
+### 4. 零 API Key 本地 CLI & 多服务商 LLM
+- **多服务商管理**：支持 DeepSeek、OpenAI、MiniMax 及任意 OpenAI 兼容端点，支持拖拽排序、一键拉取模型与连通性测试。
+- **本地 CLI 直接接入**：无需额外申请 API Key，可直接复用本机已登录的 **Claude Code (`claude`)**、**Codex (`codex`)** 或 **Antigravity (`agy`)** CLI；默认在空目录沙箱运行并禁用工具调用，防范 PDF 提示词注入。
+- **安全与隐私**：API Key 单独保存在本机 `credentials.json`（Unix `0600` 权限），只写不读、绝不进日志；PDF 下载仅限 Rust 侧公网 HTTPS（拒绝私网地址、32 MiB 上限、`%PDF-` 头校验）。
 
-**Rust 管核心逻辑，TypeScript 管界面，Tauri 负责打包成单文件应用。**
+### 5. 舒适的跨语言桌面体验
+- **中英双语界面**：首次启动自动跟随系统语言，可在设置中随时切换，摘要/问答/审稿/翻译输出语言同步跟随。
+- **四种界面样式**：跟随系统 / 浅色 / 深色 / **护眼纸感**，顶部栏一键切换。
+- **学术源直连开关**：代理出口被 arXiv / OpenAlex 限流（HTTP 429）时，可单独让学术源绕过代理直连。
 
-```
-┌─────────────────────────────────────────────┐
-│  ui/           React + Vite                 │  渲染层
-└──────────────────┬──────────────────────────┘
-                   │ Tauri IPC（无端口、无 CORS、类型安全）
-┌──────────────────▼──────────────────────────┐
-│  src-tauri/    Tauri 壳 + IPC command       │  壳：只做转接
-└──────────────────┬──────────────────────────┘
-┌──────────────────▼──────────────────────────┐
-│  crates/usecases/   编排，传输无关            │  ← 加新传输方式只改这里
-└──────────────────┬──────────────────────────┘
-┌──────────────────▼──────────────────────────┐
-│  crates/core/       纯逻辑，零 IO            │  可纯单测
-│  crates/adapters/   外部世界                 │  arXiv / OpenAlex / LLM / PDF
-└─────────────────────────────────────────────┘
-```
+---
 
-### 两条必须守住的纪律
+## 下载与安装
 
-1. **`crates/usecases` 里不许出现 `tauri::` 或 `axum::`。**
-   这样将来要加 Web 版、CLI、TUI，每个只是 5 行的薄壳，不是重构。
+前往 [GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases) 下载对应平台安装包：
 
-2. **LLM 输出必须过结构校验才能返回，不许有「解析失败就用原文」的兜底。**
-   见 `paperflow_core::Error::InvalidLlmOutput`。静默降级是最糟的失败模式 ——
-   用户看到垃圾，日志里一片安静。
+- **macOS（Apple Silicon / Intel）**：下载 `.dmg`，将 `PaperFlow.app` 拖入「应用程序」。
+  - 当前安装包为 ad-hoc 签名（未经过 Apple 公证），首次打开请右键应用 → **打开**，或在终端执行：
+    ```bash
+    xattr -dr com.apple.quarantine /Applications/PaperFlow.app
+    ```
+- **Windows / Linux**：CI 自动构建 `.msi` / `.exe` / `.AppImage` / `.deb`。Windows 未签名安装包首次运行如遇 SmartScreen 提示，点击「更多信息 → 仍要运行」。目前主力实测环境为 macOS，欢迎 Windows / Linux 用户提 Issue 反馈体验。
 
-## 文档
+> **关于免费极速翻译的说明**：内置「极速（免 Key）」通道使用公开免鉴权翻译接口并做批量节流与多源兜底，适合快速通读，但不保证不受上游网络波动或限流影响；如需最高术语精度与稳定性，建议在设置中配置任意 LLM API 或本地 CLI。
 
-- `CLAUDE.md`：常用命令、分层边界、任务路由、必须守住的纪律
-- `docs/architecture.md`：搜索 / 信息流 / 摘要 / 问答 / PDF 的完整调用链
-- `docs/decisions.md`：已定方向与被否决的方案（改架构前先读）
+---
 
-## 目录
+## 本地开发与构建
 
-```
-crates/
-  core/         领域模型 + 纯逻辑（Paper、Summary、Review、错误类型）
-  adapters/     arXiv / OpenAlex / LLM / PDF 的 trait 与实现
-  usecases/     编排层，传输无关
-src-tauri/      Tauri 应用（main.rs 只做入口，commands.rs 是 IPC）
-ui/             React + Vite 前端
-docs/           技术文档与截图
-```
-
-## 开发
-
-前置：Rust（含 rustup）、Node 20+、pnpm、Xcode Command Line Tools。
+前置环境：**Rust**（stable，支持 2024 edition）、**Node.js 24+**、**pnpm 10+** 及 [Tauri v2 系统依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```bash
-pnpm install          # 装根目录（Tauri CLI）+ ui 的依赖
+pnpm install          # 安装根目录 Tauri CLI 与 ui/ 依赖
+pnpm app:dev          # 启动完整桌面应用（Vite HMR + Rust 热编译）
+pnpm app:build        # 构建当前平台安装包
+pnpm dev              # 仅启动 Vite 前端（localhost:5173，无 Tauri IPC）
 ```
 
-### 桌面应用（完整形态）
+### 运行全量校验
 
 ```bash
-pnpm app:dev          # 启动 Tauri，窗口里带 HMR
-pnpm app:build        # 打包出 .dmg / .msi / .deb / .AppImage
-```
-
-### 纯前端（浏览器里调 UI，迭代最快）
-
-```bash
-pnpm dev              # 只起 Vite，浏览器开 localhost:5173
-```
-
-注意：浏览器里没有 Tauri IPC，界面会显示「未在 Tauri 中运行」。
-`ui/` 的样式和布局可以这样快速迭代，但数据要 `pnpm app:dev`。
-
-### 检查
-
-```bash
-cargo test --workspace     # 全部 Rust 单测
+pnpm test                                           # 前端单元测试（含双语与排版守卫）
+pnpm typecheck                                      # TypeScript 类型检查
+pnpm build                                          # 生产构建
+cargo test --workspace                              # 全部 Rust 单元测试
 cargo clippy --workspace --all-targets -- -D warnings
-pnpm typecheck             # 前端类型检查
-pnpm build                 # typecheck + vite build
 ```
 
-## 推荐与兴趣
+---
 
-左侧边栏提供「推荐 / 搜索 / 兴趣」三个入口。推荐页按兴趣浏览最新论文：
+## 架构概览
 
-- 默认兴趣：`large language models`、`diffusion models`、`computer vision`、
-  `reinforcement learning`
-- 「全部兴趣」合并所有兴趣；也可以点单个兴趣查看独立频道
-- 按最新发表时间倒序，滚动到底部自动加载下一页，也可手动「加载更多」
-- arXiv 为主源，失败时自动回退 OpenAlex；两个源都失败会明确报错
-- 兴趣在左侧增删，最多 8 个；建议使用英文主题（数据源以英文论文为主）
-- 兴趣保存在浏览器 `localStorage`（键 `paperflow.interests.v1`），暂不写入后端配置
+依赖严格自上而下，**下层不得反向依赖上层**：
 
-## 阅读论文
+```text
+ui/ (React 19 + Vite 8 + Tailwind v4)     纯渲染与交互，仅通过 ui/src/api/ipc.ts 调用 Rust
+      │ Tauri IPC（无本地端口、无 CORS）
+src-tauri/ (Tauri v2 壳)                  装配适配器、注册异步 command、管理任务取消
+      │
+crates/usecases/                          传输无关的业务编排（搜索 / 信息流 / 热榜 / 引用 / 问答 / 审稿 / 翻译）
+      │
+crates/core/  ←  crates/adapters/         core 零 IO 纯模型；adapters 封装 arXiv / OpenAlex / HF / LLM / CLI / PDF / SQLite
+```
 
-点击论文卡片先显示 AI 总结；详情页点「开始阅读」打开内置 PDF 阅读器：
+更多细节请参阅 [docs/architecture.md](docs/architecture.md)、[docs/decisions.md](docs/decisions.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-- PDF 由 Rust 下载并缓存（HTTPS、公网地址、32MB 上限、`%PDF-` 校验），避开 WebView CORS
-- 支持翻页、页码跳转、缩放
-- 选中 PDF 文本 → 「解释选中内容」或「翻译」
-- 问答支持「当前页」和「全文」两种上下文；全文超过约 4 万字符时取开头 + 结尾，并提示已截断
-- 问答与翻译均为流式输出：Rust 解析 SSE，通过 Tauri Channel 逐字推送
-- 多轮追问保留最近 6 轮，回答为简体中文
-- AI 面板与 PDF 之间的分栏线可拖动，宽度会记住
-- 扫描版 PDF、出版商登录页/订阅页等无法直接阅读时会给出明确错误
+## 开源协议
 
-PDF.js 的 worker、cmaps 和 standard fonts 在构建时复制到 `ui/dist/`。
-
-## 圆桌评审
-
-详情页点「圆桌评审」，三个人格各自独立评审同一篇论文：
-
-- 严谨性（RIGOR）、可复现性（REPRO）、洞察力（INSIGHT）
-- 每个人格给出立场、置信度、优点、疑虑、最脆弱的声明、何种证据能改变判断
-- 聚合为共识 / 多数 / 分歧 / 不完整；仅凭摘要评审时置信度上限 70
-- 可继续「问评审团」群聊，最后收集终局表态
-- 有 PDF 时可「加载全文重评」
-
-## LLM 配置
-
-右上角「设置」分为「模型服务」和「网络」两个页面：
-
-- **模型服务**：左侧管理多个 OpenAI 兼容服务商，右侧按「服务商 / 连接 / 模型 / 高级兼容性」分组编辑
-- 预设：DeepSeek、OpenAI、MiniMax、自定义
-- 「设为当前」决定中文查询翻译、论文分析、问答与圆桌评审使用哪个服务商
-- 保存后立即生效，无需重启
-- **网络**：可让 arXiv / OpenAlex 绕过系统代理直连；模型请求与 PDF 下载仍走代理
-
-配置保存在系统应用配置目录的 `settings.json`（macOS 为
-`~/Library/Application Support/com.paperflow.desktop/`，Unix 权限 0600），
-API Key 单独保存在 `credentials.json`，不会进入仓库，也不会写入日志；旧版配置会自动迁移。
-
-## 当前状态
-
-已实现：
-
-- [x] 真实 arXiv / OpenAlex 客户端（限流与空结果自动回退）
-- [x] 多服务商 LLM（流式摘要 / 问答 / 翻译 / 圆桌评审）
-- [x] 兴趣推荐流
-- [x] 内置 PDF 阅读器 + AI 辅助阅读
-- [x] 学术源直连开关
+基于 [MIT License](LICENSE) 开源。

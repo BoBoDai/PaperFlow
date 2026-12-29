@@ -102,8 +102,8 @@ crates/core/  ←  crates/adapters/
 
 ## 当前状态
 
-- 已实现：真实 arXiv / OpenAlex 客户端、多服务商 LLM、兴趣流、SQLite 论文库与摘要/审稿缓存、内置与本地 PDF 阅读器（含目录大纲、`Cmd+F` 内搜、流式问答/翻译/审稿）。
-- 未实现：后台定时调度 / 通知、ts-rs 类型生成、三平台 WebView 逐一验证。
+- 已实现：真实 arXiv / OpenAlex / HF Daily 客户端、多服务商 LLM 与本地 CLI 接入、兴趣流、日周月热榜、OpenAlex 引用脉络、SQLite 论文库与摘要/审稿/译文缓存、内置与本地 PDF 阅读器（连续滚动、目录大纲、`Cmd+F` 内搜、原版排版双语翻译与自适应字体、流式问答/翻译/审稿、划词笔记与 Markdown 预览导出）、中英双语与四套主题。
+- 未实现：后台定时调度 / 通知、ts-rs 类型生成、Windows / Linux 桌面端逐一人工实测。
 - 刻意不做：全文 RAG / embedding（当前是字符预算截断）、扫描版 PDF OCR、聊天持久化。
 
 ## 提交规则和代码规范

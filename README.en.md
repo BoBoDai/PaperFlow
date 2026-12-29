@@ -1,170 +1,108 @@
 # PaperFlow
 
-A desktop app for discovering and analyzing academic papers: arXiv / OpenAlex search, an interest-based feed, Chinese-to-English query translation, LLM summaries, a built-in PDF reader, and AI-assisted reading.
+English | [简体中文](README.md)
 
-[简体中文](README.md) | English
+[![CI](https://github.com/BoBoDai/PaperFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/BoBoDai/PaperFlow/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/BoBoDai/PaperFlow?include_prereleases)](https://github.com/BoBoDai/PaperFlow/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Tauri v2 + Rust](https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React-orange)
 
-![PaperFlow feed](docs/screenshots/feed.png)
+**A fast, restrained, single-binary research reader and real-time paper discovery desktop app** — built with **Tauri v2 + Rust + React 19**. Ships as a ~**9.8 MB** standalone native app with **zero Python, Docker, or background server setup**.
 
-## Features
+![PaperFlow Preview](docs/screenshots/feed.png)
 
-- **Search**: natural-language search over arXiv / OpenAlex; Chinese queries are translated into English keywords by the LLM, and the query actually used is shown above the results
-- **Interest feed**: browse the latest papers by interest, with a merged "all interests" channel and per-interest channels
-- **LLM analysis**: streaming Chinese summaries (one-sentence / detailed analysis / key points)
-- **PDF reader**: PDFs downloaded and cached by Rust, with paging, page jump, and zoom
-- **AI reading assistant**: explain a selection, ask about the current page or the full paper, streaming output; the AI panel can be resized by dragging the divider
-- **Selection translation**: translate selected PDF text into Chinese with one click; the translation is an independent card, copyable and cached for the session
-- **Round-table review**: three personas (rigor / reproducibility / insight) review the paper independently and produce an aggregate verdict, with group-chat follow-ups and final opinions
-- **Multi-provider LLM**: any OpenAI-compatible endpoint, switch between multiple profiles, API keys are write-only
-- **Direct academic sources**: let arXiv / OpenAlex bypass the system proxy when the proxy exit is rate-limited
+## Why PaperFlow?
 
-## Install (macOS)
+Deep-reading papers usually means juggling five tabs: browsing arXiv/HF Daily, checking citations, uploading PDFs to a translator, pasting passages into an AI chat, and manually exporting notes to Obsidian. PaperFlow brings that entire research loop into one lightweight, local-first desktop app without bloat.
 
-Download the latest `.dmg` from [Releases](https://github.com/BoBoDai/PaperFlow/releases) and drag it into Applications.
+## Key Features
 
-The current build is ad-hoc signed and not notarized, so the first launch requires either:
+### 1. Layout-Preserving PDF Translation (Out of the Box)
+- **Three reading modes**: Instant toggle between **Original**, **Translated Overlay**, and **Bilingual Side-by-Side** inside a smooth continuous-scroll reader.
+- **Built-in academic layout engine**: Detects two-column IEEE/CVPR gutters, protects tables, equations, and figures, preserves serif/sans/italic hierarchy, and adapts font size & line height dynamically (including pre-paint DOM overflow checks) so translated text stays readable and collision-free at any zoom level.
+- **Dual translation engines**:
+  - **Fast (No API Key)**: Batched neural translation with automatic multi-endpoint fallback so you can translate pages right after installing;
+  - **AI Precision**: Pick any configured LLM provider (e.g. a fast HTTP API like MiniMax or DeepSeek) directly from the PDF toolbar for streaming block-by-block translation without switching your main Q&A model.
+- Translations cache automatically in local SQLite per `(paper_id, model, language)`.
 
-- right-click `PaperFlow.app` → Open, or
-- `xattr -dr com.apple.quarantine /Applications/PaperFlow.app`
+### 2. Real-Time Discovery & Academic Search
+- **Daily / Weekly / Monthly Top Papers**: Curated boards powered by **Hugging Face Daily Papers** (with automatic mirror fallback) and **OpenAlex high-cited recent works**, surfacing upvotes, GitHub stars, and citation counts.
+- **Interest Feed**: Follow topics, arXiv categories (`cat:cs.CV`), and authors (`author:Name`) with automatic arXiv → OpenAlex fallback and cross-source title deduplication.
+- **Bilingual Search**: Chinese queries are automatically translated into English academic keywords via your LLM, showing the exact query sent upstream.
+- **OpenAlex Citation Graph**: Inspect referenced papers and follow-up citing papers on demand, with a breadcrumb back-stack for effortless exploration.
 
-Then open Settings and configure any OpenAI-compatible provider (DeepSeek / OpenAI / MiniMax / custom) to use the LLM features.
+### 3. Deep Reading, Critical Review & Notes
+- **Built-in & Local PDF Reader**: Document outline sidebar, in-PDF search (`Cmd/Ctrl+F`), zoom / fit-width, automatic reading progress memory, and direct local PDF opening.
+- **Streaming Summaries & Grounded Q&A**: Safe Markdown rendering (code blocks, lists, inline math), selection explain/translate, current-page Q&A, and full-paper Q&A with strict character budgets.
+- **3-Lens Critical Review**: Parallel evaluation from **Rigor**, **Reproducibility**, and **Insight** personas, highlighting each lens's *riskiest claim* with one-click follow-up verification in Q&A.
+- **Excerpts, Library & Markdown Export Preview**: Save page-linked PDF excerpts and annotations; search your local SQLite library across titles, abstracts, CJK substrings, and notes; click **Export MD** to open an interactive **preview modal** (rendered preview vs. raw source, section toggles, custom filename) to copy or download Obsidian/Notion-ready `.md` notes.
 
-## Architecture
+### 4. Local CLI (Zero API Key) & Multi-Provider LLM
+- **OpenAI-compatible providers**: Built-in presets for DeepSeek, OpenAI, MiniMax, and custom endpoints with drag-to-reorder, model fetching, and connection testing.
+- **Local CLI backends**: Reuse your locally authenticated **Claude Code (`claude`)**, **Codex (`codex`)**, or **Antigravity (`agy`)** CLI with zero API key setup—executed in an isolated empty sandbox directory with tool use disabled to mitigate PDF prompt injection.
+- **Security by design**: API keys are stored separately in `credentials.json` (`0600` on Unix), write-only (never logged or returned via IPC). PDF downloads happen exclusively in Rust over public HTTPS (private/loopback IPs blocked, 32 MiB cap, `%PDF-` magic validation).
 
-**Rust owns the domain logic, TypeScript owns the UI, and Tauri packages everything into a single app.**
+### 5. Polished Desktop Experience
+- **Auto-detected English / Chinese UI**: Follows your system locale on first launch and switches live in Settings—synced with LLM output language.
+- **Four themes**: System, Light, Dark, and **Warm Paper** for comfortable long reading sessions.
+- **Direct Academic Access toggle**: Bypass your system proxy for arXiv/OpenAlex if a shared proxy IP hits HTTP 429 rate limits.
 
-```
-┌─────────────────────────────────────────────┐
-│  ui/           React + Vite                 │  render layer
-└──────────────────┬──────────────────────────┘
-                   │ Tauri IPC (no ports, no CORS, typed)
-┌──────────────────▼──────────────────────────┐
-│  src-tauri/    Tauri shell + IPC commands   │  shell: wiring only
-└──────────────────┬──────────────────────────┘
-┌──────────────────▼──────────────────────────┐
-│  crates/usecases/   orchestration, no transport │  ← new transport = new shell
-└──────────────────┬──────────────────────────┘
-┌──────────────────▼──────────────────────────┐
-│  crates/core/       pure logic, zero IO     │  unit-testable
-│  crates/adapters/   the outside world       │  arXiv / OpenAlex / LLM / PDF
-└─────────────────────────────────────────────┘
-```
+---
 
-### Two rules we never break
+## Download & Install
 
-1. **No `tauri::` or `axum::` inside `crates/usecases`.**
-   Adding a web, CLI, or TUI front end later should cost a 5-line shell, not a refactor.
+Download the latest installer from [GitHub Releases](https://github.com/BoBoDai/PaperFlow/releases):
 
-2. **LLM output must pass structural validation before it is returned — no "parse failed, use the raw text" fallback.**
-   See `paperflow_core::Error::InvalidLlmOutput`. Silent degradation is the worst failure mode: users see garbage and the logs stay quiet.
+- **macOS (Apple Silicon / Intel)**: Download `.dmg` and drag `PaperFlow.app` into **Applications**.
+  - Builds are currently ad-hoc signed (unnotarized). On first launch, right-click `PaperFlow.app` → **Open**, or run:
+    ```bash
+    xattr -dr com.apple.quarantine /Applications/PaperFlow.app
+    ```
+- **Windows / Linux**: CI builds `.msi` / `.exe` / `.AppImage` / `.deb`. On Windows, click *More info → Run anyway* if SmartScreen prompts for an unsigned binary. macOS is currently the primary verified platform—feedback and bug reports on Windows/Linux are very welcome!
 
-## Documentation
+> **Note on Fast (Free) PDF Translation**: The built-in key-free translator uses public translation endpoints with batching and multi-source fallback on a best-effort basis. For maximum terminology accuracy and reliability, configure an OpenAI-compatible API or a local CLI provider in Settings.
 
-- `CLAUDE.md`: commands, layering boundaries, task routing, project rules
-- `docs/architecture.md`: full request paths for search / feed / summary / Q&A / PDF
-- `docs/decisions.md`: settled decisions and rejected approaches — read before changing the architecture
-
-## Layout
-
-```
-crates/
-  core/         domain models + pure logic (Paper, Summary, Review, errors)
-  adapters/     traits and implementations for arXiv / OpenAlex / LLM / PDF
-  usecases/     orchestration layer, transport-agnostic
-src-tauri/      Tauri app (main.rs is the entry, commands.rs is the IPC surface)
-ui/             React + Vite front end
-docs/           technical docs and screenshots
-```
+---
 
 ## Development
 
-Prerequisites: Rust (with rustup), Node 20+, pnpm, Xcode Command Line Tools.
+Prerequisites: **Rust** (stable, edition 2024), **Node.js 24+**, **pnpm 10+**, and [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
-pnpm install          # installs the root (Tauri CLI) and ui/ dependencies
+pnpm install          # Install root Tauri CLI and ui/ dependencies
+pnpm app:dev          # Launch full desktop app (Vite HMR + Rust rebuild)
+pnpm app:build        # Build platform installer
+pnpm dev              # UI-only Vite server (localhost:5173, no Tauri IPC)
 ```
 
-### Desktop app (full form)
+### Verification Suite
 
 ```bash
-pnpm app:dev          # start Tauri with HMR inside the window
-pnpm app:build        # produce .dmg / .msi / .deb / .AppImage
-```
-
-### Front end only (fast UI iteration in a browser)
-
-```bash
-pnpm dev              # Vite only, open localhost:5173
-```
-
-Note: there is no Tauri IPC in a browser, so the UI shows "not running inside Tauri".
-Use this for layout and styling; data requires `pnpm app:dev`.
-
-### Checks
-
-```bash
-cargo test --workspace     # all Rust tests
+pnpm test                                           # Frontend unit & i18n guard tests
+pnpm typecheck                                      # TypeScript typecheck
+pnpm build                                          # Production UI build
+cargo test --workspace                              # Full Rust workspace tests
 cargo clippy --workspace --all-targets -- -D warnings
-pnpm typecheck             # front-end type check
-pnpm build                 # typecheck + vite build
 ```
 
-## Feed and interests
+---
 
-The left sidebar has three entries: Feed, Search, and Interests. The feed shows the newest papers by interest:
+## Architecture
 
-- Default interests: `large language models`, `diffusion models`, `computer vision`, `reinforcement learning`
-- "All interests" merges every interest; each interest also has its own channel
-- Sorted newest first, with infinite scroll and a manual "load more"
-- arXiv is the primary source; failure or an empty result falls back to OpenAlex; if both fail, the error is explicit
-- Interests are edited in the sidebar, at most 8; English topics work best (the sources are English-language)
-- Interests live in `localStorage` under `paperflow.interests.v1`, not in backend config
+Dependencies flow strictly top-down—lower layers never depend on upper layers:
 
-## Reading papers
+```text
+ui/ (React 19 + Vite 8 + Tailwind v4)     Presentation only; all Rust calls go through ui/src/api/ipc.ts
+      │ Tauri IPC (no local HTTP server, no CORS)
+src-tauri/ (Tauri v2 shell)               Adapter wiring, async IPC commands, cancellable task registry
+      │
+crates/usecases/                          Transport-agnostic workflows (search, feed, trending, citations, Q&A, review, translate)
+      │
+crates/core/  ←  crates/adapters/         core: zero-IO domain models; adapters: arXiv, OpenAlex, HF, LLM, CLI, PDF, SQLite
+```
 
-Clicking a paper card generates an AI summary first; "Start reading" on the detail page opens the built-in PDF reader:
+See [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for deeper engineering details.
 
-- PDFs are downloaded and cached by Rust (HTTPS only, public hosts, 32 MB cap, `%PDF-` validation) to avoid WebView CORS issues
-- Paging, page jump, and zoom
-- Select PDF text → "Explain selection" or "Translate"
-- Q&A supports two scopes: current page and full paper; above roughly 40k characters the full text keeps the head and tail and reports that it was truncated
-- Q&A and translation stream: Rust parses SSE and pushes deltas through a Tauri Channel
-- Multi-turn follow-ups keep the latest 6 turns; answers are in Simplified Chinese
-- The divider between the PDF and the AI panel is draggable and the width is remembered
-- Scanned PDFs and publisher login/subscription pages produce an explicit error
+## License
 
-The PDF.js worker, cmaps, and standard fonts are copied into `ui/dist/` at build time.
-
-## Round-table review
-
-Open the detail page and click "Round-table review". Three personas review the same paper independently:
-
-- Rigor (RIGOR), reproducibility (REPRO), insight (INSIGHT)
-- Each persona returns a stance, confidence, strengths, concerns, the riskiest claim, and what evidence would change its mind
-- Results aggregate into consensus / majority / split / incomplete; abstract-only reviews cap confidence at 70
-- Continue with "ask the panel" in group chat, then collect final opinions
-- With a PDF available, "load full text and re-review"
-
-## LLM configuration
-
-The top-right Settings dialog has two pages: Model providers and Network.
-
-- **Model providers**: manage multiple OpenAI-compatible providers on the left and edit the selected one on the right, grouped into provider / connection / model / advanced compatibility
-- Presets: DeepSeek, OpenAI, MiniMax, custom
-- "Set active" decides which provider is used for query translation, summaries, Q&A, and round-table review
-- Saved immediately; no restart needed
-- **Network**: route arXiv / OpenAlex around the system proxy; LLM requests and PDF downloads keep using the proxy
-
-Settings live in the app config directory `settings.json` (on macOS,
-`~/Library/Application Support/com.paperflow.desktop/`, mode 0600).
-API keys are stored separately in `credentials.json`. Neither file enters the repository or the logs, and legacy config migrates automatically.
-
-## Status
-
-Implemented:
-
-- [x] Real arXiv / OpenAlex clients (automatic fallback on rate limits and empty results)
-- [x] Multi-provider LLM (streaming summaries / Q&A / translation / round-table review)
-- [x] Interest-based feed
-- [x] Built-in PDF reader + AI-assisted reading
-- [x] Direct-connection switch for academic sources
+Released under the [MIT License](LICENSE).
