@@ -115,6 +115,12 @@ crates/core/  ←  crates/adapters/         core: zero-IO domain models; adapter
 
 See [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for deeper engineering details.
 
+## Roadmap
+
+Development tracks and upcoming milestones are maintained in our pinned tracking issue: **[PaperFlow v0.3 / 2027 Q1 Roadmap (#4)](https://github.com/BoBoDai/PaperFlow/issues/4)**.
+
+Upcoming highlights include KaTeX math rendering ([#1](https://github.com/BoBoDai/PaperFlow/issues/1)), bilingual hover-sync & translated PDF export, one-click Obsidian vault export, `ts-rs` Rust-to-TypeScript type generation ([#2](https://github.com/BoBoDai/PaperFlow/issues/2)), and Windows/Linux hands-on QA ([#3](https://github.com/BoBoDai/PaperFlow/issues/3)). Feedback, upvotes, and PRs are welcome!
+
 ## License
 
 Released under the [MIT License](LICENSE).

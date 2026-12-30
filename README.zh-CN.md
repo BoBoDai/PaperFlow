@@ -115,6 +115,12 @@ crates/core/  ←  crates/adapters/         core 零 IO 纯模型；adapters 封
 
 更多细节请参阅 [docs/architecture.md](docs/architecture.md)、[docs/decisions.md](docs/decisions.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
+## 开发路线图（Roadmap）
+
+迭代方向与里程碑统一维护在置顶追踪 Issue：**[PaperFlow v0.3 / 2027 Q1 Roadmap (#4)](https://github.com/BoBoDai/PaperFlow/issues/4)**。
+
+近期重点包括：KaTeX 数学公式渲染（[#1](https://github.com/BoBoDai/PaperFlow/issues/1)）、双语段落联动高亮与译文 PDF 导出、Obsidian 本地仓库一键直写、`ts-rs` 类型自动生成（[#2](https://github.com/BoBoDai/PaperFlow/issues/2)）以及 Windows / Linux 跨平台实测打磨（[#3](https://github.com/BoBoDai/PaperFlow/issues/3)）。欢迎在 Issue 下投票、反馈或认领 PR！
+
 ## 开源协议
 
 基于 [MIT License](LICENSE) 开源。
